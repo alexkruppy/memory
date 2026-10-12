@@ -1,0 +1,150 @@
+package com.enterprise.memory.ai.config;
+
+import java.time.Duration;
+
+import org.springframework.ai.audio.transcription.TranscriptionModel;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.enterprise.memory.ai.AiInterpreter;
+import com.enterprise.memory.ai.deterministic.DeterministicEmbeddingAdapter;
+import com.enterprise.memory.ai.deterministic.DeterministicLlmClient;
+import com.enterprise.memory.ai.deterministic.FixtureTranscriptionAdapter;
+import com.enterprise.memory.ai.parse.AiOutputParser;
+import com.enterprise.memory.ai.parse.JsonSchemaValidator;
+import com.enterprise.memory.ai.prompt.PromptLibrary;
+import com.enterprise.memory.ai.resilience.RetryExecutor;
+import com.enterprise.memory.ai.springai.SpringAiEmbeddingAdapter;
+import com.enterprise.memory.ai.springai.SpringAiLlmClient;
+import com.enterprise.memory.ai.springai.SpringAiTranscriptionAdapter;
+import com.enterprise.memory.ai.validation.KnowledgeValidator;
+import com.enterprise.memory.domain.error.MemoryException;
+import com.enterprise.memory.domain.port.EmbeddingPort;
+import com.enterprise.memory.domain.port.LlmPort;
+import com.enterprise.memory.domain.port.SpeechToTextPort;
+
+/**
+ * Конфигурация AI-слоя. По умолчанию используются детерминированные реализации
+ * (полностью офлайн). Переключение на реальные провайдеры — через свойства memory.ai.*:
+ * memory.ai.provider=openai|ollama, memory.ai.embedding.provider=spring-ai,
+ * memory.ai.stt.provider=spring-ai.
+ */
+@Configuration
+public class AiConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public PromptLibrary promptLibrary() {
+        return new PromptLibrary();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public JsonSchemaValidator jsonSchemaValidator() {
+        return new JsonSchemaValidator();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AiOutputParser aiOutputParser(JsonSchemaValidator jsonSchemaValidator) {
+        return new AiOutputParser(jsonSchemaValidator);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public KnowledgeValidator knowledgeValidator() {
+        return new KnowledgeValidator();
+    }
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean
+    public RetryExecutor retryExecutor(
+            @Value("${memory.ai.retry.max-attempts:3}") int maxAttempts,
+            @Value("${memory.ai.retry.backoff-ms:200}") long backoffMs,
+            @Value("${memory.ai.retry.multiplier:2.0}") double multiplier,
+            @Value("${memory.ai.timeout-ms:60000}") long timeoutMs) {
+        return new RetryExecutor(maxAttempts, Duration.ofMillis(backoffMs), multiplier, Duration.ofMillis(timeoutMs));
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.provider", havingValue = "deterministic", matchIfMissing = true)
+    public LlmPort deterministicLlmPort() {
+        return new DeterministicLlmClient();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.provider", havingValue = "openai")
+    public LlmPort openAiLlmPort(ObjectProvider<ChatModel> chatModel,
+                                 @Value("${memory.ai.model:gpt-4o-mini}") String modelId) {
+        return springAiLlmPort(chatModel, modelId, "openai");
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.provider", havingValue = "ollama")
+    public LlmPort ollamaLlmPort(ObjectProvider<ChatModel> chatModel,
+                                 @Value("${memory.ai.model:llama3.1}") String modelId) {
+        return springAiLlmPort(chatModel, modelId, "ollama");
+    }
+
+    private LlmPort springAiLlmPort(ObjectProvider<ChatModel> chatModel, String modelId, String provider) {
+        ChatModel model = chatModel.getIfAvailable();
+        if (model == null) {
+            throw new MemoryException("AI_PROVIDER_MISSING",
+                    "Провайдер " + provider + " выбран, но ChatModel не сконфигурирован. "
+                            + "Проверьте spring.ai." + provider + ".chat.enabled и ключи доступа.");
+        }
+        return new SpringAiLlmClient(model, modelId);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AiInterpreter aiInterpreter(LlmPort llmPort, PromptLibrary promptLibrary, AiOutputParser parser,
+                                       KnowledgeValidator knowledgeValidator, RetryExecutor retryExecutor) {
+        return new AiInterpreter(llmPort, promptLibrary, parser, knowledgeValidator, retryExecutor);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.embedding.provider", havingValue = "deterministic",
+            matchIfMissing = true)
+    public EmbeddingPort deterministicEmbeddingPort(
+            @Value("${memory.ai.embedding.dimensions:384}") int dimensions) {
+        return new DeterministicEmbeddingAdapter(dimensions);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.embedding.provider", havingValue = "spring-ai")
+    public EmbeddingPort springAiEmbeddingPort(ObjectProvider<EmbeddingModel> embeddingModel,
+                                               @Value("${memory.ai.embedding.model:text-embedding-3-small}")
+                                               String modelId) {
+        EmbeddingModel model = embeddingModel.getIfAvailable();
+        if (model == null) {
+            throw new MemoryException("EMBEDDING_PROVIDER_MISSING",
+                    "Выбран spring-ai провайдер эмбеддингов, но EmbeddingModel не сконфигурирован.");
+        }
+        return new SpringAiEmbeddingAdapter(model, modelId);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.stt.provider", havingValue = "fixture", matchIfMissing = true)
+    public SpeechToTextPort fixtureTranscriptionPort() {
+        return new FixtureTranscriptionAdapter();
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.stt.provider", havingValue = "spring-ai")
+    public SpeechToTextPort springAiTranscriptionPort(ObjectProvider<TranscriptionModel> transcriptionModel,
+                                                      @Value("${memory.ai.stt.model:whisper-1}") String modelId) {
+        TranscriptionModel model = transcriptionModel.getIfAvailable();
+        if (model == null) {
+            throw new MemoryException("STT_PROVIDER_MISSING",
+                    "Выбран spring-ai провайдер распознавания речи, но TranscriptionModel не сконфигурирован.");
+        }
+        return new SpringAiTranscriptionAdapter(model, modelId);
+    }
+}

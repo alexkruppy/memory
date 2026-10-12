@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://memory.enterprise/schemas/contract-sections.schema.json",
+  "title": "ContractSectionsPayload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "sections"],
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "sections": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["heading", "body"],
+        "properties": {
+          "heading": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "factIds": { "type": "array", "items": { "type": "string", "maxLength": 64 } }
+        }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string", "maxLength": 500 } }
+  }
+}

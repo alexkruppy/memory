@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://memory.enterprise/schemas/extraction.schema.json",
+  "title": "ExtractionPayload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["language", "summary", "entities", "facts", "relations"],
+  "properties": {
+    "language": { "type": "string", "minLength": 2, "maxLength": 16 },
+    "summary": { "type": "string", "maxLength": 2000 },
+    "entities": {
+      "type": "array",
+      "maxItems": 200,
+      "items": { "$ref": "#/$defs/entity" }
+    },
+    "facts": {
+      "type": "array",
+      "maxItems": 300,
+      "items": { "$ref": "#/$defs/fact" }
+    },
+    "relations": {
+      "type": "array",
+      "maxItems": 300,
+      "items": { "$ref": "#/$defs/relation" }
+    },
+    "warnings": {
+      "type": ["array", "null"],
+      "items": { "type": "string", "maxLength": 500 }
+    }
+  },
+  "$defs": {
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "confidence"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "kind": { "type": "string", "maxLength": 40 },
+        "aliases": { "type": ["array", "null"], "items": { "type": "string", "maxLength": 300 }, "maxItems": 20 },
+        "attributes": {
+          "type": ["object", "null"],
+          "propertyNames": { "maxLength": 100 },
+          "additionalProperties": { "type": "string", "maxLength": 1000 }
+        },
+        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "quote": { "type": ["string", "null"], "maxLength": 2000 }
+      }
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "predicate", "kind", "confidence"],
+      "properties": {
+        "subject": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "predicate": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "kind": { "type": "string", "maxLength": 40 },
+        "object": { "type": ["string", "null"], "maxLength": 1000 },
+        "value": { "type": ["string", "null"], "maxLength": 500 },
+        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "quote": { "type": ["string", "null"], "maxLength": 2000 }
+      }
+    },
+    "relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "kind", "confidence"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "to": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "kind": { "type": "string", "maxLength": 40 },
+        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "quote": { "type": ["string", "null"], "maxLength": 2000 }
+      }
+    }
+  }
+}
