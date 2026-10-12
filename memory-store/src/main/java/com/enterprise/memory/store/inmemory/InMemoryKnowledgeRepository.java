@@ -144,17 +144,30 @@ public class InMemoryKnowledgeRepository implements KnowledgeRepository {
         if (bucket == null || query == null || query.isBlank()) {
             return List.of();
         }
-        List<String> tokens = TextSupport.tokens(query).stream().limit(6).toList();
-        List<MemoryFact> result = new ArrayList<>();
+        List<String> tokens = TextSupport.tokens(query).stream().limit(8).toList();
+        if (tokens.isEmpty()) {
+            return List.of();
+        }
+        List<ScoredFact> scored = new ArrayList<>();
         for (MemoryFact fact : bucket.values()) {
             String haystack = (fact.subjectName() + " " + fact.predicate() + " " + fact.objectText()
                     + " " + nvl(fact.value())).toLowerCase(Locale.ROOT);
-            if (tokens.stream().allMatch(haystack::contains)) {
-                result.add(fact);
+            int hits = 0;
+            for (String token : tokens) {
+                if (haystack.contains(token)) {
+                    hits++;
+                }
+            }
+            if (hits > 0) {
+                scored.add(new ScoredFact(fact, hits));
             }
         }
-        result.sort(Comparator.comparing(MemoryFact::createdAt).reversed());
-        return capped(result, limit);
+        scored.sort(Comparator
+                .comparingInt(ScoredFact::hits).reversed()
+                .thenComparing(Comparator.comparing(ScoredFact::fact,
+                        Comparator.comparing(MemoryFact::createdAt).reversed())));
+        int size = Math.min(limit <= 0 ? 20 : limit, scored.size());
+        return scored.stream().limit(size).map(ScoredFact::fact).toList();
     }
 
     @Override
@@ -225,6 +238,10 @@ public class InMemoryKnowledgeRepository implements KnowledgeRepository {
     private static <T> List<T> capped(List<T> list, int limit) {
         int size = Math.min(limit <= 0 ? 20 : limit, list.size());
         return List.copyOf(list.subList(0, size));
+    }
+
+    /** Факт с числом совпавших токенов запроса. */
+    private record ScoredFact(MemoryFact fact, int hits) {
     }
 
     void clear() {

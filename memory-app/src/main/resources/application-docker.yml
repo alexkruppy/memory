@@ -1,0 +1,17 @@
+# Реляционный режим: PostgreSQL + pgvector. Поднимается командой `docker compose up -d`.
+memory:
+  store:
+    mode: postgres
+    vector: pgvector
+    graph: memory
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/memory}
+    username: ${DB_USER:memory}
+    password: ${DB_PASSWORD:memory}
+  flyway:
+    locations: classpath:db/migration/common,classpath:db/migration/postgres
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}

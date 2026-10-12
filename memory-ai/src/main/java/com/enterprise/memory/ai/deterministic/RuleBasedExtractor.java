@@ -323,9 +323,9 @@ public class RuleBasedExtractor {
                 if (!decimal) {
                     endOfSentence = true;
                 }
-            } else if (c == '\n') {
-                endOfSentence = true;
             }
+            // Перенос строки внутри абзаца — мягкий перенос (документы с разбивкой по строкам),
+            // он не разделяет предложение: «оплатить\n150 000 рублей» — одно предложение.
             if (endOfSentence) {
                 addSentence(result, text, start, i + (c == '\n' ? 0 : 1));
                 start = -1;

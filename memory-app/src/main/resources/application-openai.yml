@@ -1,0 +1,41 @@
+# Реальные AI-провайдеры: OpenAI (Chat + Embeddings + Whisper) через Spring AI.
+# Запуск:  java -jar memory-app.jar --spring.profiles.active=openai
+# Ключ:     OPENAI_API_KEY=sk-... (env)
+memory:
+  ai:
+    provider: openai
+    model: ${OPENAI_MODEL:gpt-4o-mini}
+    embedding:
+      provider: spring-ai
+      model: ${OPENAI_EMBEDDING_MODEL:text-embedding-3-small}
+    stt:
+      provider: spring-ai
+      model: ${OPENAI_STT_MODEL:whisper-1}
+
+spring:
+  ai:
+    model:
+      chat: openai
+      embedding: openai
+      audio:
+        transcription: openai
+    chat:
+      enabled: true
+    embedding:
+      enabled: true
+    audio:
+      transcription:
+        enabled: true
+    openai:
+      api-key: ${OPENAI_API_KEY:}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-4o-mini}
+      embedding:
+        options:
+          model: ${OPENAI_EMBEDDING_MODEL:text-embedding-3-small}
+      audio:
+        transcription:
+          enabled: true
+          options:
+            model: ${OPENAI_STT_MODEL:whisper-1}

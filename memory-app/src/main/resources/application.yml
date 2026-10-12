@@ -1,0 +1,88 @@
+spring:
+  application:
+    name: memory
+  profiles:
+    active: local
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/common
+  jackson:
+    default-property-inclusion: non_null
+  ai:
+    # Провайдеры Spring AI отключены в локальном детерминированном режиме;
+    # включаются профилями openai/ollama. Ключ по умолчанию — заглушка, чтобы
+    # авто-конфигурации OpenAI не падали на старте без ключа.
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    chat:
+      enabled: false
+    embedding:
+      enabled: false
+    image:
+      enabled: false
+    moderation:
+      enabled: false
+    audio:
+      speech:
+        enabled: false
+      transcription:
+        enabled: false
+    openai:
+      api-key: ${OPENAI_API_KEY:local-dummy-key-for-offline-mode}
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 25MB
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+memory:
+  store:
+    mode: memory      # memory | postgres
+    vector: memory    # memory | pgvector
+    graph: memory     # memory | neo4j
+  ai:
+    provider: deterministic   # deterministic | openai | ollama
+    model: gpt-4o-mini
+    embedding:
+      provider: deterministic # deterministic | spring-ai
+      dimensions: 384
+    stt:
+      provider: fixture       # fixture | spring-ai
+      model: whisper-1
+    retry:
+      max-attempts: 3
+      backoff-ms: 200
+      multiplier: 2.0
+    timeout-ms: 60000
+  security:
+    api-keys:
+      - key: dev-key
+        tenant: t1
+        actor: api-dev
+      - key: demo-key
+        tenant: demo
+        actor: api-demo
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+logging:
+  level:
+    com.enterprise.memory: INFO

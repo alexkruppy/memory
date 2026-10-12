@@ -42,10 +42,11 @@ public class InMemoryVectorIndex implements VectorIndexPort {
         if (bucket == null || queryVector == null) {
             return List.of();
         }
+        boolean filter = types != null && !types.isEmpty();
         List<VectorHit> hits = new ArrayList<>();
         for (Map.Entry<String, Item> entry : bucket.entrySet()) {
             Item item = entry.getValue();
-            if (types != null && !types.contains(item.type())) {
+            if (filter && !types.contains(item.type())) {
                 continue;
             }
             double score = cosine(queryVector, item.vector());

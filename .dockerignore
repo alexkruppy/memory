@@ -1,0 +1,6 @@
+.git
+.tools
+**/target
+*.iml
+*.log
+opencode_context.txt

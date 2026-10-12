@@ -1,0 +1,57 @@
+version: "3.9"
+
+# Инфраструктура Enterprise Memory: PostgreSQL + pgvector, Neo4j (опционально) и приложение.
+# Запуск:  docker compose up -d
+# Приложение поднимется с профилем docker (memory.store.mode=postgres, vector=pgvector)
+
+services:
+
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: memory-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-memory}
+      POSTGRES_USER: ${POSTGRES_USER:-memory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-memory}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-memory} -d ${POSTGRES_DB:-memory}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Neo4j подключите при необходимости: memory.store.graph=neo4j
+  # (требуется spring-boot-starter-data-neo4j в memory-app и настройки spring.neo4j.*)
+  # neo4j:
+  #   image: neo4j:5-community
+  #   container_name: memory-neo4j
+  #   environment:
+  #     NEO4J_AUTH: neo4j/memory
+  #   ports:
+  #     - "7474:7474"
+  #     - "7687:7687"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: memory-app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-memory}
+      DB_USER: ${POSTGRES_USER:-memory}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-memory}
+      # Реальные провайдеры AI включаются профилем openai (список через запятую):
+      # SPRING_PROFILES_ACTIVE: docker,openai
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
