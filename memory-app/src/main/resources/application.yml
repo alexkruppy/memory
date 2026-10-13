@@ -48,6 +48,9 @@ management:
     web:
       exposure:
         include: health,info,metrics
+  health:
+    neo4j:
+      enabled: false   # в местном (memory) режиме Neo4j нет; включается профилем docker
 
 memory:
   store:
@@ -70,11 +73,11 @@ memory:
     timeout-ms: 60000
   security:
     api-keys:
-      - key: dev-key
-        tenant: t1
-        actor: api-dev
-      - key: demo-key
-        tenant: demo
+      - key: ${API_KEY_ADMIN:dev-key}
+        tenant: ${TENANT_ADMIN:t1}
+        actor: api-admin
+      - key: ${API_KEY_DEMO:demo-key}
+        tenant: ${TENANT_DEMO:demo}
         actor: api-demo
 
 springdoc:

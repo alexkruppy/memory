@@ -1,13 +1,16 @@
 package com.enterprise.memory.app;
 
 import com.enterprise.memory.domain.model.EntityKind;
+import com.enterprise.memory.domain.model.EntityRelation;
 import com.enterprise.memory.domain.model.FactKind;
 import com.enterprise.memory.domain.model.MemoryEntity;
 import com.enterprise.memory.domain.model.MemoryFact;
 import com.enterprise.memory.domain.model.NormalizedContent;
+import com.enterprise.memory.domain.model.RelationKind;
 import com.enterprise.memory.domain.model.Segment;
 import com.enterprise.memory.domain.model.SourceType;
 import com.enterprise.memory.domain.port.ContentRepository;
+import com.enterprise.memory.domain.port.GraphPort;
 import com.enterprise.memory.domain.port.KnowledgeRepository;
 import com.enterprise.memory.domain.support.Ids;
 import com.jayway.jsonpath.JsonPath;
@@ -26,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.neo4j.Neo4jContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -41,18 +45,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Интеграционные тесты реляционного режима: PostgreSQL + pgvector в контейнере.
+ * Интеграционные тесты реляционного режима с реальными БД:
+ * PostgreSQL + pgvector и Neo4j (граф знаний) — все в Docker-контейнерах.
  *
  * <p>Требуется Docker. Без Docker весь класс автоматически пропускается
  * ({@code disabledWithoutDocker = true}) — Spring-контекст при этом не поднимается,
  * поэтому локальная сборка без Docker остаётся зелёной.</p>
  *
  * <p>Помечен тегом {@code integration}; запуск только этих тестов:
- * {@code mvn -pl memory-app test -Dgroups=integration}.</p>
+ * {@code mvn -pl memory-app test -Dgroups=integration -Dsurefire.excludedGroups=}.</p>
  */
 @Tag("integration")
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
+@SpringBootTest(properties = "memory.store.graph=neo4j")
 @AutoConfigureMockMvc
 @ActiveProfiles("docker")
 class PostgresPipelineIntegrationTest {
@@ -67,11 +72,18 @@ class PostgresPipelineIntegrationTest {
                     .withUsername("memory")
                     .withPassword("memory");
 
+    @Container
+    static final Neo4jContainer NEO4J =
+            new Neo4jContainer("neo4j:5-community").withAdminPassword("memory");
+
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.neo4j.uri", NEO4J::getBoltUrl);
+        registry.add("spring.neo4j.authentication.username", () -> "neo4j");
+        registry.add("spring.neo4j.authentication.password", NEO4J::getAdminPassword);
     }
 
     @Autowired
@@ -86,9 +98,12 @@ class PostgresPipelineIntegrationTest {
     @Autowired
     private KnowledgeRepository knowledge;
 
+    @Autowired
+    private GraphPort graph;
+
     @Test
-    @DisplayName("Сквозной конвейер на PostgreSQL+pgvector: контент, знания, векторы и черновик в БД")
-    void pipelinePersistsEverythingToPostgres() throws Exception {
+    @DisplayName("Сквозной конвейер на PostgreSQL+pgvector+Neo4j: контент, знания, векторы, граф и черновик в БД")
+    void pipelinePersistsEverythingToRealDatabases() throws Exception {
         String contentId = runPipeline("pg-e2e");
 
         assertThat(count("memory_content", "tenant_id = '%s' AND source_id = 'pg-e2e'".formatted(TENANT)))
@@ -114,6 +129,47 @@ class PostgresPipelineIntegrationTest {
                 "SELECT 1 - (embedding <=> embedding) FROM memory_vector WHERE content_id = ? LIMIT 1",
                 Double.class, contentId);
         assertThat(selfScore).isCloseTo(1.0, within(1e-6));
+
+        // Граф знаний действительно записан в Neo4j.
+        assertThat(graph.countRelations(TENANT)).isPositive();
+        assertThat(graph.relations(TENANT, firstEntityId())).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("Neo4j: round-trip сущностей, связей, соседей и тенантная изоляция")
+    void neo4jGraphRoundTrip() {
+        String tenant = "it-graph";
+        MemoryEntity romashka = new MemoryEntity(
+                Ids.deterministic("graph-romashka"), tenant, "ООО «Ромашка»", "ооо ромашка",
+                EntityKind.ORGANIZATION, Set.of("Ромашка"), Map.of(), 0.9, "g-src",
+                Instant.parse("2026-02-01T10:00:00Z"), List.of());
+        MemoryEntity vector = new MemoryEntity(
+                Ids.deterministic("graph-vector"), tenant, "ООО «Вектор»", "ооо вектор",
+                EntityKind.ORGANIZATION, Set.of("Вектор"), Map.of(), 0.9, "g-src",
+                Instant.parse("2026-02-01T10:00:00Z"), List.of());
+        graph.upsertEntity(tenant, romashka);
+        graph.upsertEntity(tenant, vector);
+        graph.upsertRelation(tenant, new EntityRelation(
+                Ids.deterministic("graph-rel"), tenant, romashka.id(), romashka.name(),
+                vector.id(), vector.name(), RelationKind.PARTY_TO, 0.8,
+                List.of(), Instant.parse("2026-02-01T10:00:00Z")));
+
+        assertThat(graph.countRelations(tenant)).isEqualTo(1);
+        assertThat(graph.neighbors(tenant, romashka.id(), 1)).containsExactly(vector.id());
+        assertThat(graph.relations(tenant, romashka.id()))
+                .hasSize(1)
+                .first().satisfies(rel -> {
+                    assertThat(rel.kind()).isEqualTo(RelationKind.PARTY_TO);
+                    assertThat(rel.toEntityId()).isEqualTo(vector.id());
+                });
+
+        // Другой тенант не видит чужие узлы.
+        assertThat(graph.countRelations("other-tenant")).isZero();
+        assertThat(graph.neighbors("other-tenant", romashka.id(), 2)).isEmpty();
+
+        graph.deleteAll(tenant);
+        assertThat(graph.countRelations(tenant)).isZero();
+        assertThat(graph.neighbors(tenant, romashka.id(), 2)).isEmpty();
     }
 
     @Test
@@ -158,6 +214,12 @@ class PostgresPipelineIntegrationTest {
         assertThat(knowledge.findFactsBySubject(tenant, entity.id())).hasSize(1);
         assertThat(knowledge.findFactsBySource(tenant, "repo-src")).hasSize(1);
         assertThat(knowledge.searchFacts(tenant, "150 000", 10)).hasSize(1);
+    }
+
+    private String firstEntityId() {
+        return jdbcTemplate.queryForObject(
+                "SELECT entity_id FROM memory_entity WHERE tenant_id = ? LIMIT 1",
+                String.class, TENANT);
     }
 
     private String runPipeline(String sourceId) throws Exception {

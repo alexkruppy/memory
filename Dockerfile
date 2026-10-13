@@ -1,11 +1,17 @@
-# Отдельный контейнер сборки: текущий каталог — корень реактора (см. docker-compose.yml)
-FROM maven:3.9.9-eclipse-temurin-25 AS build
+# Многоступенчатая сборка. Текущий каталог — корень реактора Maven (см. docker-compose.yml).
+# Сборка идёт в контейнере, поэтому на ВМ нужен только Docker.
+FROM maven:3.9.16-eclipse-temurin-25 AS build
 WORKDIR /build
 COPY . .
+# -am собирает зависимые модули реактора; контейнерные тесты не запускаются (нет Docker inside build).
 RUN mvn -B -pl memory-app -am install -DskipTests
 
 FROM eclipse-temurin:25-jre
 WORKDIR /app
+# Запуск от непривилегированного пользователя.
+RUN groupadd --system app && useradd --system --gid app app
 COPY --from=build /build/memory-app/target/memory-app-0.1.0-SNAPSHOT.jar app.jar
+USER app
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENV JAVA_OPTS=""
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]

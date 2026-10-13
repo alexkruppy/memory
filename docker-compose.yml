@@ -1,14 +1,18 @@
-version: "3.9"
-
-# Инфраструктура Enterprise Memory: PostgreSQL + pgvector, Neo4j (опционально) и приложение.
-# Запуск:  docker compose up -d
-# Приложение поднимется с профилем docker (memory.store.mode=postgres, vector=pgvector)
+# Production-стек Enterprise Memory: PostgreSQL + pgvector, Neo4j и приложение.
+#
+# Запуск:   cp deploy/.env.example .env   (или задать переменные в окружении)
+#           docker compose up -d --build
+# Проверка: docker compose ps
+#           curl http://localhost:8080/actuator/health
+#
+# Переменные берутся из .env / окружения (см. deploy/.env.example).
 
 services:
 
   db:
     image: pgvector/pgvector:pg16
     container_name: memory-db
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-memory}
       POSTGRES_USER: ${POSTGRES_USER:-memory}
@@ -23,35 +27,60 @@ services:
       timeout: 3s
       retries: 12
 
-  # Neo4j подключите при необходимости: memory.store.graph=neo4j
-  # (требуется spring-boot-starter-data-neo4j в memory-app и настройки spring.neo4j.*)
-  # neo4j:
-  #   image: neo4j:5-community
-  #   container_name: memory-neo4j
-  #   environment:
-  #     NEO4J_AUTH: neo4j/memory
-  #   ports:
-  #     - "7474:7474"
-  #     - "7687:7687"
+  graph:
+    image: neo4j:5-community
+    container_name: memory-neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: ${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-memory}
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USERNAME:-neo4j} -p '${NEO4J_PASSWORD:-memory}' 'RETURN 1;' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 24
+      start_period: 30s
 
   app:
     build:
       context: .
       dockerfile: Dockerfile
+    image: memory-app:${TAG:-latest}
     container_name: memory-app
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      graph:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      MEMORY_GRAPH: neo4j
       DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-memory}
       DB_USER: ${POSTGRES_USER:-memory}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-memory}
-      # Реальные провайдеры AI включаются профилем openai (список через запятую):
-      # SPRING_PROFILES_ACTIVE: docker,openai
+      NEO4J_URI: bolt://graph:7687
+      NEO4J_USERNAME: ${NEO4J_USERNAME:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-memory}
+      # Продакшен-ключи API задаются в .env; зависимости по умолчанию — для локальной проверки.
+      API_KEY_ADMIN: ${API_KEY_ADMIN:-dev-key}
+      API_KEY_DEMO: ${API_KEY_DEMO:-demo-key}
+      # Реальные провайдеры AI, при необходимости: SPRING_PROFILES_ACTIVE: docker,openai
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m}
     ports:
       - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
 
 volumes:
   pgdata:
+  neo4jdata:

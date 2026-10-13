@@ -17,6 +17,9 @@ target/
 .DS_Store
 Thumbs.db
 
+### IDE artifacts (nested copies) ###
+memory-ai/bin/
+
 ### Logs / runtime ###
 *.log
 logs/

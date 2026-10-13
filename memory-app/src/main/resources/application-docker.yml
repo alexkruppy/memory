@@ -1,9 +1,10 @@
-# Реляционный режим: PostgreSQL + pgvector. Поднимается командой `docker compose up -d`.
+# Реляционный режим: PostgreSQL + pgvector, граф — Neo4j (по желанию).
+# Поднимается командой `docker compose up -d`.
 memory:
   store:
     mode: postgres
     vector: pgvector
-    graph: memory
+    graph: ${MEMORY_GRAPH:memory}   # memory | neo4j
 
 spring:
   datasource:
@@ -12,6 +13,11 @@ spring:
     password: ${DB_PASSWORD:memory}
   flyway:
     locations: classpath:db/migration/common,classpath:db/migration/postgres
+  neo4j:
+    uri: ${NEO4J_URI:bolt://localhost:7687}
+    authentication:
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:memory}
   ai:
     ollama:
       base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
