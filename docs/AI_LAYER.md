@@ -81,10 +81,16 @@ java -jar memory-app-0.1.0-SNAPSHOT.jar \
 
 ## Тесты
 
-- Юнит-тесты AI-слоя (22) используют моки и детерминированные реализации.
-- Интеграционные тесты с реальными провайдерами помечены группой `integration`
-  (Testcontainers) и пропущены локально без Docker:
+- Юнит-тесты AI-слоя (22) используют моки и детерминированные реализации. Реальные провайдеры
+  (OpenAI/Ollama/Whisper) в автотестах **не вызываются**: это требует ключей и сети и делало бы
+  сборку невоспроизводимой. Проверка реального AI — вручную по [docs/RUNBOOK.md](RUNBOOK.md).
+- Интеграционные тесты хранилища (PostgreSQL + pgvector через Testcontainers) лежат в
+  `memory-app` (`PostgresPipelineIntegrationTest`) и помечены тегом `integration`. Тег по умолчанию
+  исключён (`surefire.excludedGroups`), без Docker класс авто-пропускается
+  (`@Testcontainers(disabledWithoutDocker = true)`). Запуск при наличии Docker:
 
 ```bash
-& .tools\apache-maven-3.9.16\bin\mvn.cmd -B -Dgroups=integration verify
+& .tools\apache-maven-3.9.16\bin\mvn.cmd -B -pl memory-app test -Dgroups=integration -Dsurefire.excludedGroups=
 ```
+
+В CI эти тесты гоняются на GitHub-раннере — `.github/workflows/integration-tests.yml`.

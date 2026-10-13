@@ -118,8 +118,16 @@ docker compose up -d --build
 
 ## Качество
 
-- 94 юнит/интеграционных теста, все зелёные; full-reactor `mvn install` — BUILD SUCCESS.
-- Интеграционные тесты с Testcontainers (Postgres/pgvector/Neo4j) помечены группой `integration`
-  и локально пропущены (без Docker) — см. pom модулей и [docs/AI_LAYER.md](docs/AI_LAYER.md).
+- 94 юнит-теста, все зелёные офлайн; full-reactor `mvn install` — BUILD SUCCESS.
+- Интеграционные тесты на реальном PostgreSQL + pgvector
+  (`memory-app/src/test/java/.../PostgresPipelineIntegrationTest`) используют Testcontainers
+  (образ `pgvector/pgvector:pg16`) и помечены тегом `integration`. Тег по умолчанию исключён
+  (`surefire.excludedGroups=integration`), а без Docker класс ещё и авто-пропускается
+  (`@Testcontainers(disabledWithoutDocker = true)`) — поэтому локальная сборка остаётся зелёной;
+  при наличии Docker добавляется ещё 2 теста. Локальный запуск:
+  `& .tools\apache-maven-3.9.16\bin\mvn.cmd -B -pl memory-app test -Dgroups=integration -Dsurefire.excludedGroups=`.
+- В CI те же тесты выполняются на GitHub-раннере (Docker есть из коробки) — workflow
+  [`.github/workflows/integration-tests.yml`](.github/workflows/integration-tests.yml).
+  Neo4j-адаптер автотестами пока не покрыт.
 - LLM-ответы валидируются по JSON Schema **до** записи в память; каждая цитата прослеживается
   до источника (`sourceId` + `locator` + `quote` + `contentId`).

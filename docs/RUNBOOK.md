@@ -137,6 +137,9 @@ docker compose up -d --build
   Для OpenAI-эмбеддингов (1536) измените размерность в `V2__pg_vector.sql`.
 - Neo4j-граф — адаптер готов (`memory-store`), для включения добавьте
   `spring-boot-starter-data-neo4j` в `memory-app` и установите `memory.store.graph=neo4j`.
+- Тот же сценарий «конвейер → БД» проверяется автотестом `PostgresPipelineIntegrationTest`
+  (Testcontainers, образ `pgvector/pgvector:pg16`):
+  `& .tools\apache-maven-3.9.16\bin\mvn.cmd -B -pl memory-app test -Dgroups=integration -Dsurefire.excludedGroups=`.
 
 ## 5. Реальный AI (OpenAI)
 
@@ -162,5 +165,8 @@ curl -s -H "X-API-Key: wrong" http://localhost:8080/api/v1/content              
 
 - `POST /api/v1/content` только **принимает** контент; извлечение знаний запускает
   `POST /api/v1/pipeline` (или `buildContract=true`). Это намеренно: индексация — отдельный шаг.
-- Testcontainers-тесты помечены группой `integration` и локально пропущены (нужен Docker).
+- Интеграционные тесты (`PostgresPipelineIntegrationTest`) требуют Docker: без него они
+  авто-пропускаются (`disabledWithoutDocker`), а тег `integration` по умолчанию исключён
+  (`surefire.excludedGroups`) — сборка остаётся зелёной. В CI они гоняются на GitHub-раннере
+  (`.github/workflows/integration-tests.yml`). Neo4j-хранилище автотестами пока не покрыто.
 - В Docker-профиле AI остаётся детерминированным, пока не подключён профиль `openai`.
