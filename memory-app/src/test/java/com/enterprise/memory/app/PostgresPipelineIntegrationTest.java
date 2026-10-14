@@ -74,7 +74,7 @@ class PostgresPipelineIntegrationTest {
 
     @Container
     static final Neo4jContainer NEO4J =
-            new Neo4jContainer("neo4j:5-community").withAdminPassword("memory");
+            new Neo4jContainer("neo4j:5-community").withAdminPassword("memory123");
 
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {
