@@ -6,11 +6,16 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 /** Утилиты работы с JSON: единый ObjectMapper и защитная очистка ответа LLM. */
 public final class JsonSupport {
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
+            // Jackson 2 не поддерживает java.time без явной регистрации JavaTimeModule.
+            .registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             // Необязательные поля (например, value у факта) не сериализуются как null:
             // схема их не требует, а null-значения только засоряют контракт.

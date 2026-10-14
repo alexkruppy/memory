@@ -6,16 +6,21 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.enterprise.memory.domain.error.StoreException;
 
 /**
  * Единый JSON-механизм хранилища: сериализация доказательств, атрибутов, метаданных
  * и сегментов в текстовые колонки. Значения {@code null} не сериализуются;
- * java.time (Instant, Duration) поддерживается databind'ом по умолчанию.
+ * java.time (Instant, Duration) сериализуется в ISO-8601 (нужен модуль JavaTimeModule).
  */
 public final class StoreJson {
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
+            // Jackson 2 не поддерживает java.time без явной регистрации JavaTimeModule.
+            .registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .setDefaultPropertyInclusion(JsonInclude.Value.construct(JsonInclude.Include.NON_NULL, JsonInclude.Include.NON_NULL));
 
