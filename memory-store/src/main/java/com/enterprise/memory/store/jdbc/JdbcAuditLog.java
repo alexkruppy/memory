@@ -44,7 +44,7 @@ public class JdbcAuditLog implements AuditPort {
                     String details = rs.getString("details");
                     Map<String, Object> map = details == null || details.isBlank()
                             ? Map.of()
-                            : StoreJson.read(details, new tools.jackson.core.type.TypeReference<Map<String, Object>>() {
+                            : StoreJson.read(details, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
                             });
                     return new AuditEvent(
                             rs.getString("event_id"), rs.getString("tenant_id"), rs.getString("actor"),

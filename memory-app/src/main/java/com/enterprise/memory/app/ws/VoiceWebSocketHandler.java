@@ -2,6 +2,7 @@ package com.enterprise.memory.app.ws;
 
 import com.enterprise.memory.app.api.dto.VoiceTranscription;
 import com.enterprise.memory.app.service.VoiceService;
+import com.enterprise.memory.ai.parse.JsonSupport;
 import com.enterprise.memory.domain.dto.ContractDraftRequest;
 import com.enterprise.memory.domain.orchestration.PipelineResult;
 import com.enterprise.memory.domain.port.SpeechToTextPort;
@@ -13,8 +14,7 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -43,12 +43,10 @@ public class VoiceWebSocketHandler extends TextWebSocketHandler {
 
     private final VoiceService voice;
     private final SpeechToTextPort stt;
-    private final ObjectMapper mapper;
 
-    public VoiceWebSocketHandler(VoiceService voice, SpeechToTextPort stt, ObjectMapper mapper) {
+    public VoiceWebSocketHandler(VoiceService voice, SpeechToTextPort stt) {
         this.voice = voice;
         this.stt = stt;
-        this.mapper = mapper;
     }
 
     @Override
@@ -114,7 +112,7 @@ public class VoiceWebSocketHandler extends TextWebSocketHandler {
             send(session, Map.of("type", "error", "message", "Поле text обязательно для action=contract"));
             return;
         }
-        ContractDraftRequest request = mapper.convertValue(
+        ContractDraftRequest request = JsonSupport.mapper().convertValue(
                 payload.getOrDefault("request", Map.of()), ContractDraftRequest.class);
         PipelineResult result = voice.toContract(tenantOf(session), "voice-" + System.currentTimeMillis(),
                 String.valueOf(text), request);
@@ -152,13 +150,13 @@ public class VoiceWebSocketHandler extends TextWebSocketHandler {
 
     private void send(WebSocketSession session, Map<String, Object> envelope) throws Exception {
         if (session.isOpen()) {
-            session.sendMessage(new TextMessage(mapper.writeValueAsString(envelope)));
+            session.sendMessage(new TextMessage(JsonSupport.mapper().writeValueAsString(envelope)));
         }
     }
 
     private Map<String, Object> parse(String json) {
         try {
-            Map<String, Object> map = mapper.readValue(json, new TypeReference<Map<String, Object>>() {
+            Map<String, Object> map = JsonSupport.mapper().readValue(json, new TypeReference<Map<String, Object>>() {
             });
             if (map == null) {
                 return Map.of();

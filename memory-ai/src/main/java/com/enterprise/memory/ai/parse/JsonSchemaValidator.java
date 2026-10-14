@@ -1,11 +1,11 @@
 package com.enterprise.memory.ai.parse;
 
 import com.enterprise.memory.domain.error.MemoryException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.networknt.schema.Error;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
-import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.io.InputStream;

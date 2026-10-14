@@ -2,22 +2,19 @@ package com.enterprise.memory.ai.parse;
 
 import com.enterprise.memory.domain.error.AiInvocationException;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Утилиты работы с JSON: единый ObjectMapper и защитная очистка ответа LLM. */
 public final class JsonSupport {
 
-    private static final ObjectMapper MAPPER = JsonMapper.builder()
+    private static final ObjectMapper MAPPER = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             // Необязательные поля (например, value у факта) не сериализуются как null:
             // схема их не требует, а null-значения только засоряют контракт.
-            .changeDefaultPropertyInclusion(inclusion ->
-                    JsonInclude.Value.construct(JsonInclude.Include.NON_NULL, JsonInclude.Include.NON_NULL))
-            .build();
+            .setDefaultPropertyInclusion(JsonInclude.Value.construct(JsonInclude.Include.NON_NULL, JsonInclude.Include.NON_NULL));
 
     private JsonSupport() {
     }
@@ -29,7 +26,7 @@ public final class JsonSupport {
     public static String toJson(Object value) {
         try {
             return MAPPER.writeValueAsString(value);
-        } catch (JacksonException e) {
+        } catch (JsonProcessingException e) {
             throw new AiInvocationException("Не удалось сериализовать объект в JSON", e, false);
         }
     }
@@ -86,7 +83,7 @@ public final class JsonSupport {
     public static JsonNode readTree(String raw) {
         try {
             return MAPPER.readTree(extractJsonObject(raw));
-        } catch (JacksonException e) {
+        } catch (JsonProcessingException e) {
             throw new AiInvocationException("Некорректный JSON в ответе модели: " + e.getMessage(), e, true);
         }
     }

@@ -3,6 +3,7 @@ package com.enterprise.memory.app.api;
 import com.enterprise.memory.app.api.dto.IngestTextRequest;
 import com.enterprise.memory.app.security.TenantContext;
 import com.enterprise.memory.app.support.AuditService;
+import com.enterprise.memory.ai.parse.JsonSupport;
 import com.enterprise.memory.domain.error.MemoryException;
 import com.enterprise.memory.domain.model.NormalizedContent;
 import com.enterprise.memory.domain.port.ContentRepository;
@@ -18,8 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.util.List;
 import java.util.Map;
@@ -32,14 +32,11 @@ public class ContentController {
     private final IngestionService ingestion;
     private final ContentRepository contents;
     private final AuditService audit;
-    private final ObjectMapper mapper;
 
-    public ContentController(IngestionService ingestion, ContentRepository contents, AuditService audit,
-                             ObjectMapper mapper) {
+    public ContentController(IngestionService ingestion, ContentRepository contents, AuditService audit) {
         this.ingestion = ingestion;
         this.contents = contents;
         this.audit = audit;
-        this.mapper = mapper;
     }
 
     @GetMapping
@@ -92,7 +89,7 @@ public class ContentController {
             return Map.of();
         }
         try {
-            Map<String, String> parsed = mapper.readValue(json, new TypeReference<Map<String, String>>() {
+            Map<String, String> parsed = JsonSupport.mapper().readValue(json, new TypeReference<Map<String, String>>() {
             });
             return parsed == null ? Map.of() : parsed;
         } catch (Exception e) {

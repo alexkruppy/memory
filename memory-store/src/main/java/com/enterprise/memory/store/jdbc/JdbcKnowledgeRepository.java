@@ -12,7 +12,7 @@ import com.enterprise.memory.domain.support.TextSupport;
 import com.enterprise.memory.store.json.StoreJson;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import tools.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;

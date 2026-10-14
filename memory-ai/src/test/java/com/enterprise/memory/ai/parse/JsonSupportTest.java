@@ -28,7 +28,7 @@ class JsonSupportTest {
     @DisplayName("Корректно обрабатывает скобки внутри строк с экранированием")
     void handlesEscapedQuotes() {
         String raw = "{\"text\":\"он сказал \\\"{привет}\\\"\"}";
-        assertThat(JsonSupport.readTree(raw).get("text").asString()).contains("{привет}");
+        assertThat(JsonSupport.readTree(raw).get("text").asText()).contains("{привет}");
     }
 
     @Test

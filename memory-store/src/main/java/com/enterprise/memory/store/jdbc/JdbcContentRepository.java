@@ -18,7 +18,7 @@ import com.enterprise.memory.domain.support.TextSupport;
 import com.enterprise.memory.store.json.StoreJson;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import tools.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 /** Реляционная реализация хранилища контента (PostgreSQL/H2-совместимый SQL). */
 public class JdbcContentRepository implements ContentRepository {

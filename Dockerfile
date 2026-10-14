@@ -1,5 +1,6 @@
 # Многоступенчатая сборка. Текущий каталог — корень реактора Maven (см. docker-compose.yml).
 # Сборка идёт в контейнере, поэтому на ВМ нужен только Docker.
+ARG CACHE_BUST=1
 FROM maven:3.9.16-eclipse-temurin-25 AS build
 WORKDIR /build
 COPY . .

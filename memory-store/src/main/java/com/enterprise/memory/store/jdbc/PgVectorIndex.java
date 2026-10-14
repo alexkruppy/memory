@@ -69,7 +69,7 @@ public class PgVectorIndex implements VectorIndexPort {
                     String metadataRaw = rs.getString("metadata");
                     Map<String, String> metadata = metadataRaw == null || metadataRaw.isBlank()
                             ? Map.of()
-                            : StoreJson.read(metadataRaw, new tools.jackson.core.type.TypeReference<Map<String, String>>() {
+                            : StoreJson.read(metadataRaw, new com.fasterxml.jackson.core.type.TypeReference<Map<String, String>>() {
                             });
                     return new VectorHit(
                             rs.getString("item_id"),

@@ -1,8 +1,8 @@
 package com.enterprise.memory.ai.parse;
 
 import com.enterprise.memory.domain.error.ValidationFailedException;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,7 +31,7 @@ public class AiOutputParser {
         }
         try {
             return JsonSupport.mapper().treeToValue(node, type);
-        } catch (JacksonException e) {
+        } catch (JsonProcessingException e) {
             throw new ValidationFailedException(
                     "Ответ модели не удалось привязать к " + type.getSimpleName() + ": " + e.getOriginalMessage(),
                     List.of(e.getOriginalMessage() == null ? e.getMessage() : e.getOriginalMessage()));
