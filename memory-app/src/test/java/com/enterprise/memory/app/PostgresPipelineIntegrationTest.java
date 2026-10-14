@@ -216,9 +216,14 @@ class PostgresPipelineIntegrationTest {
         assertThat(knowledge.searchFacts(tenant, "150 000", 10)).hasSize(1);
     }
 
+    /**
+     * Возвращает субъект первой связи: {@link com.enterprise.memory.domain.port.GraphPort#relations}
+     * отдаёт только исходящие рёбра, поэтому произвольная сущность (прежний LIMIT 1 по
+     * memory_entity) могла не иметь исходящих связей и давала ложный пустой результат.
+     */
     private String firstEntityId() {
         return jdbcTemplate.queryForObject(
-                "SELECT entity_id FROM memory_entity WHERE tenant_id = ? LIMIT 1",
+                "SELECT from_entity_id FROM memory_relation WHERE tenant_id = ? LIMIT 1",
                 String.class, TENANT);
     }
 
