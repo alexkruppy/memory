@@ -73,6 +73,11 @@ services:
       TENANT_DEMO: ${TENANT_DEMO:-demo}
       # Реальные провайдеры AI, при необходимости: SPRING_PROFILES_ACTIVE: docker,openai
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # GigaChat (Sber): MEMORY_AI_PROVIDER=gigachat включает реальную LLM.
+      MEMORY_AI_PROVIDER: ${MEMORY_AI_PROVIDER:-deterministic}
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
       JAVA_OPTS: ${JAVA_OPTS:--Xmx512m}
     ports:
       - "8080:8080"

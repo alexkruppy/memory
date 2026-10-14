@@ -58,8 +58,19 @@ memory:
     vector: memory    # memory | pgvector
     graph: memory     # memory | neo4j
   ai:
-    provider: deterministic   # deterministic | openai | ollama
+    provider: deterministic   # deterministic | openai | ollama | gigachat
     model: gpt-4o-mini
+    gigachat:
+      auth-url: ${GIGACHAT_AUTH_URL:https://ngw.devices.sberbank.ru:9443/api/v2/oauth}
+      base-url: ${GIGACHAT_BASE_URL:https://gigachat.devices.sberbank.ru/api/v1}
+      credentials: ${GIGACHAT_CREDENTIALS:}
+      scope: ${GIGACHAT_SCOPE:GIGACHAT_API_PERS}
+      model: ${GIGACHAT_MODEL:GigaChat-2}
+      temperature: ${GIGACHAT_TEMPERATURE:-1}
+      max-tokens: ${GIGACHAT_MAX_TOKENS:0}
+      connect-timeout-ms: ${GIGACHAT_CONNECT_TIMEOUT_MS:10000}
+      request-timeout-ms: ${GIGACHAT_REQUEST_TIMEOUT_MS:60000}
+      insecure-tls: ${GIGACHAT_INSECURE_TLS:false}
     embedding:
       provider: deterministic # deterministic | spring-ai
       dimensions: 384

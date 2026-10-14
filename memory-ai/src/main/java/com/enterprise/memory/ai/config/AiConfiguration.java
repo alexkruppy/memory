@@ -16,6 +16,9 @@ import com.enterprise.memory.ai.AiInterpreter;
 import com.enterprise.memory.ai.deterministic.DeterministicEmbeddingAdapter;
 import com.enterprise.memory.ai.deterministic.DeterministicLlmClient;
 import com.enterprise.memory.ai.deterministic.FixtureTranscriptionAdapter;
+import com.enterprise.memory.ai.gigachat.GigaChatClient;
+import com.enterprise.memory.ai.gigachat.GigaChatLlmClient;
+import com.enterprise.memory.ai.gigachat.GigaChatSettings;
 import com.enterprise.memory.ai.parse.AiOutputParser;
 import com.enterprise.memory.ai.parse.JsonSchemaValidator;
 import com.enterprise.memory.ai.prompt.PromptLibrary;
@@ -90,6 +93,34 @@ public class AiConfiguration {
     public LlmPort ollamaLlmPort(ObjectProvider<ChatModel> chatModel,
                                  @Value("${memory.ai.model:llama3.1}") String modelId) {
         return springAiLlmPort(chatModel, modelId, "ollama");
+    }
+
+    /**
+     * GigaChat (Sber) как LLM-провайдер. Реализация — нативный REST-клиент (OAuth + /chat/completions),
+     * без Spring AI: официального стартера под текущую версию Spring AI нет.
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "memory.ai.provider", havingValue = "gigachat")
+    public LlmPort gigachatLlmPort(
+            @Value("${memory.ai.gigachat.auth-url:https://ngw.devices.sberbank.ru:9443/api/v2/oauth}")
+            String authUrl,
+            @Value("${memory.ai.gigachat.base-url:https://gigachat.devices.sberbank.ru/api/v1}")
+            String baseUrl,
+            @Value("${memory.ai.gigachat.credentials:}") String credentials,
+            @Value("${memory.ai.gigachat.scope:GIGACHAT_API_PERS}") String scope,
+            @Value("${memory.ai.gigachat.model:GigaChat-2}") String model,
+            @Value("${memory.ai.gigachat.temperature:-1}") double temperature,
+            @Value("${memory.ai.gigachat.max-tokens:0}") int maxTokens,
+            @Value("${memory.ai.gigachat.connect-timeout-ms:10000}") long connectTimeoutMs,
+            @Value("${memory.ai.gigachat.request-timeout-ms:60000}") long requestTimeoutMs,
+            @Value("${memory.ai.gigachat.insecure-tls:false}") boolean insecureTls,
+            @Value("${memory.ai.gigachat.ca-resource:gigachat/ru-trusted-ca.pem}") String caResource) {
+        GigaChatSettings settings = new GigaChatSettings(
+                authUrl, baseUrl, credentials, scope, model,
+                temperature, maxTokens > 0 ? maxTokens : null,
+                Duration.ofMillis(connectTimeoutMs), Duration.ofMillis(requestTimeoutMs),
+                insecureTls, caResource);
+        return new GigaChatLlmClient(new GigaChatClient(settings), settings);
     }
 
     private LlmPort springAiLlmPort(ObjectProvider<ChatModel> chatModel, String modelId, String provider) {

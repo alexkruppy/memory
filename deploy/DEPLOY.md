@@ -41,7 +41,32 @@ nano .env
 | `API_KEY_DEMO` | `changeme-demo-key` | Demo key |
 | `TENANT_DEMO` | `demo-tenant` | Demo tenant ID |
 | `OPENAI_API_KEY` | *(empty)* | Optional: enable OpenAI profile |
+| `MEMORY_AI_PROVIDER` | `deterministic` | AI chat provider: `deterministic` \| `gigachat` \| `openai` \| `ollama` |
+| `GIGACHAT_CREDENTIALS` | *(empty)* | GigaChat Authorization key (Base64), нужен при `gigachat` |
+| `GIGACHAT_MODEL` | `GigaChat-2` | Модель GigaChat (`GigaChat`, `GigaChat-2`, `GigaChat-Pro`, …) |
+| `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` | OAuth scope GigaChat |
 | `JAVA_OPTS` | `-Xmx512m` | JVM heap/settings |
+
+### GigaChat (Sber)
+
+Реальный LLM-провайдер чата (интерпретация знаний и черновики договоров). Эмбеддинги остаются
+локальными (детерминированными, 384 измерения) — это соответствует размерности `vector(384)` в БД.
+
+1. Получите **Authorization key** (Base64 `client_id:client_secret`) в личном кабинете GigaChat.
+2. В `.env` укажите:
+   ```bash
+   MEMORY_AI_PROVIDER=gigachat
+   GIGACHAT_CREDENTIALS=<authorization-key>
+   GIGACHAT_MODEL=GigaChat-2
+   ```
+3. Пересоберите и поднимите приложение: `docker compose up -d --build app`.
+
+Клиент сам получает `access_token` (OAuth), кэширует его и повторно аутентифицируется при `401`.
+TLS проверяется по российскому корневому CA, встроенному в приложение
+(`memory-ai/src/main/resources/gigachat/ru-trusted-ca.pem`).
+
+Проверка: `curl` к `/api/v1/pipeline` должен вернуть `contractDraft.model` вида `GigaChat-2:...`
+(а не `deterministic-rules-v1`).
 
 ## Service Architecture
 
