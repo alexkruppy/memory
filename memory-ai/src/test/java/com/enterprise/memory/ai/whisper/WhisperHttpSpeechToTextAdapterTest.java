@@ -72,6 +72,21 @@ class WhisperHttpSpeechToTextAdapterTest {
     }
 
     @Test
+    @DisplayName("Язык из запроса переопределяет язык по умолчанию")
+    void requestLanguageOverridesConfigured() {
+        SpeechToTextPort.TranscriptionRequest request = new SpeechToTextPort.TranscriptionRequest(
+                "audio-bytes".getBytes(StandardCharsets.UTF_8), "voice.webm", "audio/webm", "en", Map.of());
+
+        adapter().transcribe(request);
+
+        String body = new String(lastBody.get(), StandardCharsets.UTF_8);
+        assertThat(body).contains("name=\"language\"");
+        assertThat(body).contains("en");
+        // Язык по умолчанию (ru) в запросе не отправляется, так как переопределён подсказкой.
+        assertThat(body).doesNotContain("\r\n\r\nru\r\n");
+    }
+
+    @Test
     @DisplayName("providerId содержит выбранную модель")
     void providerIdContainsModel() {
         assertThat(adapter().providerId()).isEqualTo("whisper-http:Systran/faster-whisper-small");

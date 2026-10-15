@@ -77,8 +77,12 @@ public class ChannelIngestService {
                                          ContractDraftRequest contract, boolean buildContract) {
         Map<String, String> metadata = new LinkedHashMap<>(normalized.metadata());
         metadata.put("channel", channel);
-        // Сохраняем контент с корректным типом источника (TEXT/DOCUMENT/AUDIO).
-        contents.save(normalized);
+        // Сохраняем контент с корректным типом источника (TEXT/DOCUMENT/AUDIO) и каналом.
+        NormalizedContent stored = new NormalizedContent(
+                normalized.contentId(), normalized.tenantId(), normalized.sourceId(), normalized.sourceType(),
+                normalized.title(), normalized.text(), normalized.language(), normalized.createdAt(),
+                metadata, normalized.segments());
+        contents.save(stored);
         // Конвейер запускаем по уже извлечённому тексту и не перезаписываем сохранённый контент (persist=false).
         return orchestrator.run(new PipelineRequest(
                 normalized.tenantId(), normalized.sourceId(), SourceType.TEXT,

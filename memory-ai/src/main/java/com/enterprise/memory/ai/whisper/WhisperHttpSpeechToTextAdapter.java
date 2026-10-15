@@ -77,7 +77,8 @@ public class WhisperHttpSpeechToTextAdapter implements SpeechToTextPort {
             String text = node.path("text").asText("");
             String detected = node.path("language").asText("");
             String effectiveLanguage = !detected.isBlank() ? detected
-                    : (language != null && !language.isBlank() ? language : "und");
+                    : (request.languageHint() != null && !request.languageHint().isBlank() ? request.languageHint()
+                    : (language != null && !language.isBlank() ? language : "und"));
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("model", model);
             metadata.put("provider", providerId());
@@ -102,8 +103,11 @@ public class WhisperHttpSpeechToTextAdapter implements SpeechToTextPort {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try {
             writeField(out, boundary, "model", model);
-            if (language != null && !language.isBlank()) {
-                writeField(out, boundary, "language", language);
+            String effectiveLanguage = request.languageHint() != null && !request.languageHint().isBlank()
+                    ? request.languageHint()
+                    : language;
+            if (effectiveLanguage != null && !effectiveLanguage.isBlank()) {
+                writeField(out, boundary, "language", effectiveLanguage);
             }
             writeField(out, boundary, "response_format", "json");
             writeField(out, boundary, "temperature", "0");
