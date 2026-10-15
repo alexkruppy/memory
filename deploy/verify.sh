@@ -105,5 +105,34 @@ else
     echo "⚠ not reachable (голос/видео недоступны, остальное работает)"
 fi
 
+# 10. Contract draft export (DOCX/PDF/Markdown → file)
+echo -n "10. Draft export (pdf/docx): "
+export_draft='{"title":"Проверка экспорта","contractType":"поставка","parties":["ООО «Тест»"],
+ "sections":[{"heading":"Предмет договора","body":"Поставка товара на 150 000 руб.",
+   "citations":[{"factId":"f1","sourceId":"src-verify","locator":"стр. 1","quote":"поставка товара"}],
+   "factIds":["f1"]}],
+ "sources":[{"sourceId":"src-verify","contentId":"c1","type":"TEXT","title":"Smoke test"}],
+ "status":"DRAFT","model":"verify","generatedAt":"2026-01-01T00:00:00Z","warnings":[]}'
+tmp_pdf=$(mktemp)
+pdf_ok=0
+docx_ok=0
+if curl -sf -X POST "$API_URL/api/v1/contract/export?format=pdf" \
+        -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+        -d "$export_draft" -o "$tmp_pdf" 2>/dev/null; then
+    [[ "$(head -c 5 "$tmp_pdf")" == "%PDF-" ]] && pdf_ok=1
+fi
+if curl -sf -X POST "$API_URL/api/v1/contract/export?format=docx" \
+        -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
+        -d "$export_draft" -o "$tmp_pdf" 2>/dev/null; then
+    [[ "$(head -c 2 "$tmp_pdf")" == "PK" ]] && docx_ok=1
+fi
+rm -f "$tmp_pdf"
+if [[ "$pdf_ok" == "1" && "$docx_ok" == "1" ]]; then
+    echo "✓ pdf + docx"
+else
+    echo "✗ pdf=$pdf_ok docx=$docx_ok"
+    exit 1
+fi
+
 echo ""
 echo "✅ All verification checks passed!"

@@ -82,6 +82,21 @@ curl -s -X POST http://localhost:8080/api/v1/pipeline \
 В ответе `status: "COMPLETED"`, `contentId`, шаги конвейера и `contractDraft` — черновик с
 секциями, цитатами (`sections[].citations[].quote`) и ссылками на источник (`sources[]`).
 
+### Экспорт черновика в файл
+
+Готовый черновик можно скачать в одном из форматов — кнопкой в разделе «Договоры» или через API.
+Источники и цитаты выносятся отдельным приложением в конце документа.
+
+```bash
+# Выгрузка PDF: тело — ранее полученный object черновика (как из /contract/draft)
+curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
+  -H "Content-Type: application/json" -H "X-API-Key: dev-key" \
+  -d @draft.json -o draft.pdf
+```
+
+Форматы: `docx` (Word), `pdf`, `md` (Markdown), `txt` (простой текст). Кириллица в PDF
+обеспечивается встроенным шрифтом DejaVu Sans.
+
 ## API (префикс `/api/v1`; аутентификация — `X-API-Key` или `Authorization: Bearer <JWT>`)
 
 | Метод | Путь | Назначение |
@@ -105,6 +120,7 @@ curl -s -X POST http://localhost:8080/api/v1/pipeline \
 | GET | `/search?q=&topK=&types=&entityId=&graphDepth=` | Гибридный поиск |
 | POST | `/contract/draft` | Черновик из проиндексированной памяти |
 | GET | `/contract/drafts` · `/contract/drafts/{draftId}` | История черновиков |
+| POST | `/contract/export?format=docx\|pdf\|md\|txt` | Экспорт черновика в файл (тело — черновик) |
 | POST | `/pipeline` | Сквозной конвейер (`contract` + `buildContract=true` → черновик) |
 | POST | `/voice/transcribe` | STT (multipart `file`, опц. `transcript`) |
 | POST | `/voice/contract` | Голос → черновик (`sourceId, text, contract`) |

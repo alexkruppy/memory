@@ -78,6 +78,20 @@ curl -s -H "Authorization: Bearer $TOKEN" http://192.168.1.69:8080/api/v1/meta
 Каналы приёма (веб-интерфейс и API):
 `POST /api/v1/ingest/text|document|voice|video` (файловые — `multipart/form-data`, поле `file`).
 
+### Экспорт черновиков договоров
+
+Черновик можно скачать в разделе «Договоры» веб-интерфейса (кнопка «Скачать» с выбором формата)
+или через API. Источники и цитаты добавляются отдельным приложением в конце документа.
+
+```bash
+# format: docx | pdf | md | txt ; тело — object черновика из /api/v1/contract/draft
+curl -s -X POST "http://192.168.1.69:8080/api/v1/contract/export?format=docx" \
+  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d @draft.json -o draft.docx
+```
+
+Кириллица в PDF обеспечивается встроенным шрифтом DejaVu Sans (упакован в образ `app`).
+
 ### Распознавание речи (Whisper)
 
 Голос и видео обрабатываются локальным контейнером `whisper`

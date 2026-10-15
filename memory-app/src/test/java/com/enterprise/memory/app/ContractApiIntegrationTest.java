@@ -7,9 +7,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,6 +26,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ContractApiIntegrationTest {
 
     private static final String KEY = "dev-key";
+
+    /** Готовый черновик для проверки экспорта (без обращения к БД). */
+    private static final String DRAFT_JSON = """
+            {"title":"Договор поставки № 45","contractType":"поставка","parties":["ООО «Вектор»"],
+             "sections":[{"heading":"Цена и порядок расчётов","body":"Стоимость 150 000 рублей.",
+               "citations":[{"factId":"f1","sourceId":"src-45","locator":"стр. 2","quote":"стоимость 150 000 рублей"}],
+               "factIds":["f1"]}],
+             "sources":[{"sourceId":"src-45","contentId":"c-1","type":"DOCUMENT","title":"Договор поставки.pdf"}],
+             "status":"DRAFT","model":"gigachat:GigaChat-2",
+             "generatedAt":"2026-01-02T03:04:05Z","warnings":[]}
+            """;
 
     @Autowired
     private MockMvc mockMvc;
@@ -88,6 +102,57 @@ class ContractApiIntegrationTest {
         mockMvc.perform(get("/api/v1/contract/drafts").header("X-API-Key", KEY))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.contractType == 'поставка')]").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("Экспорт черновика в DOCX: файл-вложение")
+    void exportDraftAsDocx() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/contract/export")
+                        .header("X-API-Key", KEY)
+                        .param("format", "docx")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(DRAFT_JSON))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("attachment")))
+                .andExpect(header().string("Content-Type",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+                .andReturn();
+
+        byte[] body = result.getResponse().getContentAsByteArray();
+        assertThat(body).isNotEmpty();
+        assertThat(body[0]).isEqualTo((byte) 'P');
+        assertThat(body[1]).isEqualTo((byte) 'K');
+    }
+
+    @Test
+    @DisplayName("Экспорт черновика в PDF: файл-вложение")
+    void exportDraftAsPdf() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/contract/export")
+                        .header("X-API-Key", KEY)
+                        .param("format", "pdf")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(DRAFT_JSON))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/pdf"))
+                .andReturn();
+
+        byte[] body = result.getResponse().getContentAsByteArray();
+        assertThat(new String(body, 0, 5, java.nio.charset.StandardCharsets.ISO_8859_1)).isEqualTo("%PDF-");
+    }
+
+    @Test
+    @DisplayName("Экспорт черновика в Markdown: текстовое вложение")
+    void exportDraftAsMarkdown() throws Exception {
+        mockMvc.perform(post("/api/v1/contract/export")
+                        .header("X-API-Key", KEY)
+                        .param("format", "md")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(DRAFT_JSON))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", org.hamcrest.Matchers.containsString("text/markdown")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.containsString("Приложение. Источники и цитаты")));
     }
 
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder pipeline(String sourceId) {

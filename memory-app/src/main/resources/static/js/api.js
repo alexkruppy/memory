@@ -76,10 +76,68 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
     return data;
 }
 
+// Запрос файла: возвращает blob и имя файла из заголовка Content-Disposition.
+async function requestBlob(path, { method = 'GET', body } = {}) {
+    const h = {};
+    if (session.token) {
+        h['Authorization'] = 'Bearer ' + session.token;
+    }
+    let payload;
+    if (body !== undefined && body !== null) {
+        h['Content-Type'] = 'application/json';
+        payload = JSON.stringify(body);
+    }
+    let res;
+    try {
+        res = await fetch(path, { method, headers: h, body: payload });
+    } catch (e) {
+        throw new ApiError(0, 'NETWORK', 'Сеть недоступна: ' + e.message);
+    }
+    if (res.status === 401) {
+        session.clear();
+        if (!location.hash.startsWith('#/login')) {
+            location.hash = '#/login';
+        }
+        throw new ApiError(401, 'UNAUTHORIZED', 'Требуется вход в систему');
+    }
+    if (!res.ok) {
+        let code = 'DOWNLOAD_FAILED';
+        let message = 'Ошибка ' + res.status;
+        const text = await res.text();
+        if (text) {
+            try {
+                const data = JSON.parse(text);
+                if (data && data.code) code = data.code;
+                if (data && data.message) message = data.message;
+            } catch {
+                // не-JSON тело — оставляем сообщение по умолчанию
+            }
+        }
+        throw new ApiError(res.status, code, message);
+    }
+    const blob = await res.blob();
+    return { blob, filename: filenameFromDisposition(res.headers.get('Content-Disposition')) };
+}
+
+function filenameFromDisposition(value) {
+    if (!value) return null;
+    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(value);
+    if (encoded) {
+        try {
+            return decodeURIComponent(encoded[1]);
+        } catch {
+            return encoded[1];
+        }
+    }
+    const plain = /filename="?([^";]+)"?/i.exec(value);
+    return plain ? plain[1] : null;
+}
+
 export const api = {
     get: (path) => request(path),
     post: (path, body) => request(path, { method: 'POST', body }),
     upload: (path, formData) => request(path, { method: 'POST', body: formData }),
+    download: (path, body) => requestBlob(path, { method: 'POST', body }),
 
     // --- доменные вызовы ---
     login: (username, password) => request('/api/v1/auth/login', { method: 'POST', body: { username, password } }),
@@ -109,5 +167,7 @@ export const api = {
 
     drafts: (limit = 50) => request('/api/v1/contract/drafts?limit=' + limit),
     draft: (id) => request('/api/v1/contract/drafts/' + encodeURIComponent(id)),
-    makeDraft: (payload) => request('/api/v1/contract/draft', { method: 'POST', body: payload })
+    makeDraft: (payload) => request('/api/v1/contract/draft', { method: 'POST', body: payload }),
+    exportDraft: (draft, format = 'docx') =>
+        requestBlob('/api/v1/contract/export?format=' + encodeURIComponent(format), { method: 'POST', body: draft })
 };
