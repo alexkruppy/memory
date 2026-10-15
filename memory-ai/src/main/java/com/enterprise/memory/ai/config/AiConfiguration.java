@@ -27,6 +27,7 @@ import com.enterprise.memory.ai.springai.SpringAiEmbeddingAdapter;
 import com.enterprise.memory.ai.springai.SpringAiLlmClient;
 import com.enterprise.memory.ai.springai.SpringAiTranscriptionAdapter;
 import com.enterprise.memory.ai.validation.KnowledgeValidator;
+import com.enterprise.memory.ai.whisper.WhisperHttpSpeechToTextAdapter;
 import com.enterprise.memory.domain.error.MemoryException;
 import com.enterprise.memory.domain.port.EmbeddingPort;
 import com.enterprise.memory.domain.port.LlmPort;
@@ -177,5 +178,17 @@ public class AiConfiguration {
                     "Выбран spring-ai провайдер распознавания речи, но TranscriptionModel не сконфигурирован.");
         }
         return new SpringAiTranscriptionAdapter(model, modelId);
+    }
+
+    /** Локальный Whisper с OpenAI-совместимым API (self-hosted в Docker). */
+    @Bean
+    @ConditionalOnProperty(name = "memory.ai.stt.provider", havingValue = "whisper-http")
+    public SpeechToTextPort whisperHttpTranscriptionPort(
+            @Value("${memory.ai.stt.base-url:http://localhost:8000}") String baseUrl,
+            @Value("${memory.ai.stt.model:whisper-1}") String model,
+            @Value("${memory.ai.stt.language:ru}") String language,
+            @Value("${memory.ai.stt.api-key:}") String apiKey,
+            @Value("${memory.ai.stt.timeout-ms:120000}") long timeoutMs) {
+        return new WhisperHttpSpeechToTextAdapter(baseUrl, model, language, apiKey, Duration.ofMillis(timeoutMs));
     }
 }

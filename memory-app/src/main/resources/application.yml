@@ -37,8 +37,8 @@ spring:
       api-key: ${OPENAI_API_KEY:local-dummy-key-for-offline-mode}
   servlet:
     multipart:
-      max-file-size: 25MB
-      max-request-size: 25MB
+      max-file-size: 200MB
+      max-request-size: 200MB
 
 server:
   port: 8080
@@ -75,8 +75,12 @@ memory:
       provider: deterministic # deterministic | spring-ai
       dimensions: 384
     stt:
-      provider: fixture       # fixture | spring-ai
-      model: whisper-1
+      provider: ${MEMORY_AI_STT_PROVIDER:fixture}   # fixture | spring-ai | whisper-http
+      model: ${WHISPER_MODEL:whisper-1}
+      base-url: ${WHISPER_BASE_URL:http://localhost:8000}
+      language: ${WHISPER_LANGUAGE:ru}
+      api-key: ${WHISPER_API_KEY:}
+      timeout-ms: ${MEMORY_AI_STT_TIMEOUT_MS:120000}
     retry:
       max-attempts: 3
       backoff-ms: 200
@@ -90,6 +94,20 @@ memory:
       - key: ${API_KEY_DEMO:demo-key}
         tenant: ${TENANT_DEMO:demo}
         actor: api-demo
+  auth:
+    # Секрет подписи JWT (обязательно сменить в продакшене, >= 16 символов).
+    jwt-secret: ${JWT_SECRET:dev-secret-change-me-please-32-bytes-min}
+    jwt-ttl-minutes: ${JWT_TTL_MINUTES:720}
+    # Пользователь по умолчанию создаётся только если таблица пользователей пуста.
+    bootstrap:
+      username: ${ADMIN_USERNAME:admin}
+      password: ${ADMIN_PASSWORD:admin123}
+      tenant: ${TENANT_ADMIN:t1}
+      display-name: ${ADMIN_DISPLAY_NAME:Администратор}
+  ingest:
+    # Путь к ffmpeg (в Docker-образе установлен) для извлечения аудио из видео.
+    ffmpeg-path: ${FFMPEG_PATH:ffmpeg}
+    ffmpeg-timeout-ms: ${FFMPEG_TIMEOUT_MS:180000}
 
 springdoc:
   swagger-ui:

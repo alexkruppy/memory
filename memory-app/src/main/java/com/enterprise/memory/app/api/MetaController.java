@@ -1,0 +1,109 @@
+package com.enterprise.memory.app.api;
+
+import com.enterprise.memory.app.security.TenantContext;
+import com.enterprise.memory.domain.port.ContentRepository;
+import com.enterprise.memory.domain.port.DraftRepository;
+import com.enterprise.memory.domain.port.EmbeddingPort;
+import com.enterprise.memory.domain.port.KnowledgeRepository;
+import com.enterprise.memory.domain.port.LlmPort;
+import com.enterprise.memory.domain.port.SpeechToTextPort;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Служебная информация о конфигурации и сводная статистика текущего тенанта. */
+@RestController
+@RequestMapping("/api/v1/meta")
+public class MetaController {
+
+    private final ContentRepository contents;
+    private final KnowledgeRepository knowledge;
+    private final DraftRepository drafts;
+    private final ObjectProvider<LlmPort> llm;
+    private final ObjectProvider<EmbeddingPort> embeddings;
+    private final ObjectProvider<SpeechToTextPort> stt;
+
+    private final String appName;
+    private final String llmProvider;
+    private final String embeddingProvider;
+    private final String sttProvider;
+    private final String storeMode;
+    private final String vectorStore;
+    private final String graphStore;
+
+    public MetaController(ContentRepository contents, KnowledgeRepository knowledge, DraftRepository drafts,
+                          ObjectProvider<LlmPort> llm, ObjectProvider<EmbeddingPort> embeddings,
+                          ObjectProvider<SpeechToTextPort> stt,
+                          @Value("${spring.application.name:memory}") String appName,
+                          @Value("${memory.ai.provider:deterministic}") String llmProvider,
+                          @Value("${memory.ai.embedding.provider:deterministic}") String embeddingProvider,
+                          @Value("${memory.ai.stt.provider:fixture}") String sttProvider,
+                          @Value("${memory.store.mode:memory}") String storeMode,
+                          @Value("${memory.store.vector:memory}") String vectorStore,
+                          @Value("${memory.store.graph:memory}") String graphStore) {
+        this.contents = contents;
+        this.knowledge = knowledge;
+        this.drafts = drafts;
+        this.llm = llm;
+        this.embeddings = embeddings;
+        this.stt = stt;
+        this.appName = appName;
+        this.llmProvider = llmProvider;
+        this.embeddingProvider = embeddingProvider;
+        this.sttProvider = sttProvider;
+        this.storeMode = storeMode;
+        this.vectorStore = vectorStore;
+        this.graphStore = graphStore;
+    }
+
+    @GetMapping
+    public Map<String, Object> info() {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("application", appName);
+        response.put("tenant", TenantContext.tenantId());
+        response.put("actor", TenantContext.actor());
+        response.put("llm", provider(llmProvider, llm.getIfAvailable(), LlmPort::modelId));
+        response.put("embedding", embeddingInfo());
+        response.put("stt", provider(sttProvider, stt.getIfAvailable(), SpeechToTextPort::providerId));
+        response.put("store", Map.of("mode", storeMode, "vector", vectorStore, "graph", graphStore));
+        response.put("features", Map.of(
+                "channels", java.util.List.of("text", "document", "voice", "video"),
+                "contracts", true,
+                "auth", java.util.List.of("jwt", "api-key")));
+        return response;
+    }
+
+    @GetMapping("/stats")
+    public Map<String, Object> stats() {
+        String tenantId = TenantContext.tenantId();
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("content", contents.count(tenantId));
+        response.put("entities", knowledge.countEntities(tenantId));
+        response.put("facts", knowledge.countFacts(tenantId));
+        response.put("relations", knowledge.findAllRelations(tenantId, 100000).size());
+        response.put("drafts", drafts.findAll(tenantId, 100000).size());
+        return response;
+    }
+
+    private Map<String, Object> embeddingInfo() {
+        EmbeddingPort port = embeddings.getIfAvailable();
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("provider", embeddingProvider);
+        info.put("model", port == null ? null : port.modelId());
+        info.put("dimensions", port == null ? null : port.dimensions());
+        return info;
+    }
+
+    private static <T> Map<String, Object> provider(String provider, T port,
+                                                    java.util.function.Function<T, String> modelId) {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("provider", provider);
+        info.put("model", port == null ? null : modelId.apply(port));
+        return info;
+    }
+}

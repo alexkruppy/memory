@@ -1,7 +1,6 @@
 package com.enterprise.memory.app.security;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import jakarta.servlet.FilterChain;
@@ -18,12 +17,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * Аутентификация по API-ключу. Ключ принимается из заголовка {@code X-API-Key}
  * либо (для WebSocket-хендшейка) из query-параметра {@code api_key}.
- * Для публичных эндпоинтов (health, OpenAPI) фильтр пропускается.
+ * Для публичных эндпоинтов (SPA, вход, health, OpenAPI) фильтр пропускается.
+ * Если запрос уже аутентифицирован по JWT — фильтр не вмешивается.
  */
 public class ApiKeyFilter extends OncePerRequestFilter {
-
-    private static final List<String> PUBLIC_PREFIXES = List.of(
-            "/actuator/", "/v3/api-docs", "/swagger-ui");
 
     private final ApiKeyProperties properties;
 
@@ -33,24 +30,22 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        for (String prefix : PUBLIC_PREFIXES) {
-            if (path.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return "/error".equals(path);
+        return PublicPaths.isPublic(request.getRequestURI());
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+        if (SecurityContextHolder.getContext().getAuthentication() != null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
         String apiKey = request.getHeader("X-API-Key");
         if (apiKey == null || apiKey.isBlank()) {
             apiKey = request.getParameter("api_key");
         }
         if (apiKey == null || apiKey.isBlank()) {
-            reject(response, "Отсутствует API-ключ: передайте заголовок X-API-Key или параметр api_key");
+            reject(response, "Отсутствует аутентификация: войдите в систему или передайте заголовок X-API-Key");
             return;
         }
         ApiKeyProperties.Principal principal = properties.principalFor(apiKey);
@@ -73,7 +68,7 @@ public class ApiKeyFilter extends OncePerRequestFilter {
     private static void reject(HttpServletResponse response, String message) throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setCharacterEncoding("UTF-8");
         response.getWriter().write("{\"code\":\"UNAUTHORIZED\",\"message\":\"" + message + "\"}");
     }
 }

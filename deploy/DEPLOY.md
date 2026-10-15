@@ -4,8 +4,8 @@
 
 - Docker Engine ≥ 24.0
 - Docker Compose v2 (`docker compose`)
-- ≥ 4 GB RAM, 2 CPU cores recommended
-- Ports 8080 (app), 5432 (PostgreSQL), 7474/7687 (Neo4j) open
+- ≥ 4 GB RAM (рекомендуется 8+ ГБ вместе с Whisper), 2+ CPU cores
+- Ports 8080 (app + веб-интерфейс), 5432 (PostgreSQL), 7474/7687 (Neo4j), 8000 (Whisper) open
 
 ## Quick Start (on VM)
 
@@ -45,7 +45,50 @@ nano .env
 | `GIGACHAT_CREDENTIALS` | *(empty)* | GigaChat Authorization key (Base64), нужен при `gigachat` |
 | `GIGACHAT_MODEL` | `GigaChat-2` | Модель GigaChat (`GigaChat`, `GigaChat-2`, `GigaChat-Pro`, …) |
 | `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` | OAuth scope GigaChat |
+| `JWT_SECRET` | `changeme-…` | **Must change**: секрет подписи JWT (≥ 16 символов) |
+| `JWT_TTL_MINUTES` | `720` | Время жизни JWT-токена (мин) |
+| `ADMIN_USERNAME` | `admin` | Логин администратора (создаётся один раз) |
+| `ADMIN_PASSWORD` | `changeme-admin-password` | **Must change**: пароль администратора |
+| `ADMIN_DISPLAY_NAME` | `Администратор` | Отображаемое имя администратора |
+| `MEMORY_AI_STT_PROVIDER` | `whisper-http` | Распознавание речи: `whisper-http` \| `fixture` \| `spring-ai` |
+| `WHISPER_MODEL` | `Systran/faster-whisper-small` | Модель faster-whisper (`tiny`/`base`/`small`/`medium`/`large-v3`) |
+| `WHISPER_COMPUTE_TYPE` | `int8` | Тип вычислений Whisper (CPU: `int8`) |
+| `WHISPER_LANGUAGE` | `ru` | Язык распознавания по умолчанию |
 | `JAVA_OPTS` | `-Xmx512m` | JVM heap/settings |
+
+> ⚠️ В продакшене обязательно задайте `JWT_SECRET` и `ADMIN_PASSWORD` — значения по умолчанию
+> подходят только для локального запуска. Администратор создаётся один раз при первом старте,
+> если таблица пользователей пуста.
+
+### Веб-интерфейс и аутентификация
+
+Веб-интерфейс отдаётся тем же контейнером `app` на корне: `http://<host>:8080/`.
+Аутентификация — по логину/паролю с выдачей JWT; машинный доступ остаётся по `X-API-Key`.
+
+```bash
+# Вход и получение токена
+TOKEN=$(curl -s -X POST http://192.168.1.69:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<ADMIN_PASSWORD>"}' | jq -r .token)
+
+# Запрос от имени пользователя
+curl -s -H "Authorization: Bearer $TOKEN" http://192.168.1.69:8080/api/v1/meta
+```
+
+Каналы приёма (веб-интерфейс и API):
+`POST /api/v1/ingest/text|document|voice|video` (файловые — `multipart/form-data`, поле `file`).
+
+### Распознавание речи (Whisper)
+
+Голос и видео обрабатываются локальным контейнером `whisper`
+(`fedirz/faster-whisper-server`, OpenAI-совместимый `POST /v1/audio/transcriptions`). Приложение
+обращается к нему по `http://whisper:8000`. Первый запуск скачивает модель (кэш в томе
+`whispercache`), поэтому первый запрос может быть медленным.
+
+- Видео: `app` извлекает аудиодорожку через `ffmpeg` (установлен в образе), затем отправляет в Whisper.
+- Если Whisper недоступен, каналы «голос»/«видео» вернут ошибку распознавания — текст и документы
+  продолжат работать.
+- Быстрая проверка: `curl -s http://192.168.1.69:8000/health`.
 
 ### GigaChat (Sber)
 
@@ -71,9 +114,10 @@ TLS проверяется по российскому корневому CA, в
 ## Service Architecture
 
 ```
-┌─────────────┐     ┌─────────────┐
-│   Client    │────▶│   App :8080 │
-└─────────────┘     └──────┬──────┘
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+│  Browser    │────▶│   App :8080 │────▶│ Whisper:8000│
+│ (SPA + JWT) │     │  (REST/WS)  │     │  (STT, CPU) │
+└─────────────┘     └──────┬──────┘     └─────────────┘
                            │
           ┌────────────────┼────────────────┐
           ▼                ▼                ▼
@@ -85,7 +129,9 @@ TLS проверяется по российскому корневому CA, в
 
 - **db**: `pgvector/pgvector:pg16` — relational store + vector index
 - **graph**: `neo4j:5-community` — knowledge graph
-- **app**: multi-stage build (`maven:3.9.16-eclipse-temurin-25` → `eclipse-temurin:25-jre`), non-root user
+- **whisper**: `fedirz/faster-whisper-server:latest-cpu` — локальное распознавание речи (OpenAI-совместимый API)
+- **app**: multi-stage build (`maven:3.9.16-eclipse-temurin-25` → `eclipse-temurin:25-jre`), non-root user,
+  внутри образа установлен `ffmpeg` (извлечение аудио из видео) и упакован веб-интерфейс (SPA)
 
 All services have healthchecks and `restart: unless-stopped`.
 
@@ -127,7 +173,12 @@ git pull  # if using git, or re-copy from workstation
 | App health `DOWN` | `docker compose logs app` — usually DB/Neo4j not ready |
 | Neo4j connection refused | `docker compose logs graph` — wait for healthcheck, check `NEO4J_PASSWORD` |
 | Pipeline 500 | Check app logs; verify `API_KEY_ADMIN` matches `.env` |
-| Out of memory | Increase `JAVA_OPTS=-Xmx2g` in `.env` |
+| Login 401 | Проверьте `ADMIN_USERNAME`/`ADMIN_PASSWORD`; администратор создаётся только при пустой таблице |
+| Токен «invalid» | Совпадает ли `JWT_SECRET` между перезапусками (секрет меняет подпись) |
+| Голос/видео: ошибка STT | `docker compose logs whisper`; проверьте `curl :8000/health` и `WHISPER_MODEL` |
+| Первое распознавание долгое | Whisper скачивает модель — дождитесь загрузки, кэш в томе `whispercache` |
+| Видео: «ffmpeg не смог…» | Проверьте формат файла; ffmpeg уже в образе `app` |
+| Out of memory | Increase `JAVA_OPTS=-Xmx2g` in `.env`; Whisper любит память (модель `small`/`tiny` дешевле) |
 
 ## Security Notes
 

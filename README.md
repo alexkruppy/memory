@@ -5,7 +5,8 @@ MVP-платформа, которая превращает корпоратив
 и ссылками на источники**.
 
 **Стек:** Java 25 · Spring Boot 4.0.8 · Spring AI 2.0.1 · Maven (многомодульный реактор) ·
-PostgreSQL + pgvector · Neo4j (адаптер) · Flowable-конвейер · API-key аутентификация · WebSocket.
+PostgreSQL + pgvector · Neo4j (адаптер) · Flowable-конвейер · JWT + API-key аутентификация ·
+WebSocket · встроенный веб-интерфейс (SPA).
 
 > Платформа полностью работает **офлайн по умолчанию**: детерминированная (правиловая)
 > «AI»-интерпретация без внешних вызовов. Реальные LLM/эмбеддинги/STT подключаются профилем
@@ -17,15 +18,15 @@ PostgreSQL + pgvector · Neo4j (адаптер) · Flowable-конвейер · 
 
 | Модуль | Назначение |
 |---|---|
-| `memory-domain` | Модели, порты, DTO, ошибки, общая логика (22 теста) |
-| `memory-ai` | Детерминированные/LLM-интерпретаторы, JSON Schema-валидация, эмбеддинги, STT, промпты (22) |
-| `memory-store` | Хранилища: in-memory (по умолчанию), JDBC (PostgreSQL/pgvector), Neo4j (13) |
+| `memory-domain` | Модели, порты, DTO, ошибки, общая логика (11 тестов) |
+| `memory-ai` | Детерминированные/LLM-интерпретаторы, JSON Schema-валидация, эмбеддинги, STT (в т.ч. Whisper-HTTP), промпты (34) |
+| `memory-store` | Хранилища: in-memory (по умолчанию), JDBC (PostgreSQL/pgvector), Neo4j (14) |
 | `memory-ingestion` | Нормализация текста, документов (Tika: PDF/DOCX/ODT/RTF), аудио (6) |
 | `memory-knowledge` | Извлечение сущностей/фактов/связей с валидацией (7) |
 | `memory-retrieval` | Гибридный поиск: вектор + ключевые слова + граф, RRF-слияние (4) |
 | `memory-contract-agent` | Черновик договора: детерминированные шаблоны или LLM, цитаты, доказательства (4) |
 | `memory-orchestrator` | Конвейер шагов: принять → понять → запомнить → проиндексировать → найти → черновик (5) |
-| `memory-app` | REST/WebSocket API, Spring Security (API-ключи), Flyway-миграции, аудит (11) |
+| `memory-app` | REST/WebSocket API, веб-интерфейс (SPA), Spring Security (JWT + API-ключи), каналы приёма (текст/документ/голос/видео), Flyway-миграции, аудит (25) |
 
 ## Быстрый старт
 
@@ -49,6 +50,21 @@ curl -s -H "X-API-Key: dev-key" http://localhost:8080/api/v1/content   # []
 API-ключи по умолчанию (`application.yml` → `memory.security.api-keys`):
 `dev-key` (тенант `t1`), `demo-key` (тенант `demo`).
 
+### Веб-интерфейс
+
+Встроенный SPA доступен на корне приложения (`http://localhost:8080/`) — собирать ничего не нужно:
+статитика лежит в `memory-app/src/main/resources/static` и упакована в тот же jar.
+
+- **Вход:** логин/пароль → JWT (`POST /api/v1/auth/login`). Администратор по умолчанию создаётся
+  при первом старте, если таблица пользователей пуста (`ADMIN_USERNAME`/`ADMIN_PASSWORD`, по
+  умолчанию `admin`/`admin123` — обязательно смените в продакшене).
+- **Разделы:** Обзор (статистика + конфигурация), Загрузка (4 канала), Знания (сущности/факты/связи),
+  Поиск (гибридный), Договоры (черновики), Настройки.
+- **Каналы приёма:** текст, документ (Tika), голос (распознавание речи), видео (извлечение
+  аудиодорожки через `ffmpeg` → распознавание речи).
+- **Распознавание речи:** локальный контейнер Whisper с OpenAI-совместимым API
+  (`MEMORY_AI_STT_PROVIDER=whisper-http`, `WHISPER_BASE_URL`), см. `docker-compose.yml`.
+
 ### Сквозной сценарий одной командой
 
 ```bash
@@ -66,10 +82,18 @@ curl -s -X POST http://localhost:8080/api/v1/pipeline \
 В ответе `status: "COMPLETED"`, `contentId`, шаги конвейера и `contractDraft` — черновик с
 секциями, цитатами (`sections[].citations[].quote`) и ссылками на источник (`sources[]`).
 
-## API (префикс `/api/v1`, обязательный заголовок `X-API-Key`)
+## API (префикс `/api/v1`; аутентификация — `X-API-Key` или `Authorization: Bearer <JWT>`)
 
 | Метод | Путь | Назначение |
 |---|---|---|
+| POST | `/auth/login` | Вход по логину/паролю → JWT (публичный) |
+| GET | `/auth/me` | Профиль текущего пользователя |
+| POST | `/auth/logout` | Выход (клиентский, токен stateless) |
+| POST | `/ingest/text` | Канал «текст»: приём текста и запуск конвейера |
+| POST | `/ingest/document` | Канал «документ» (multipart `file`; Tika → конвейер) |
+| POST | `/ingest/voice` | Канал «голос» (multipart `file`; STT → конвейер) |
+| POST | `/ingest/video` | Канал «видео» (multipart `file`; ffmpeg → STT → конвейер) |
+| GET | `/meta` · `/meta/stats` | Конфигурация провайдеров и сводная статистика тенанта |
 | GET | `/content?limit=` | Список принятого контента тенанта |
 | GET | `/content/{contentId}` | Контент по id |
 | POST | `/content` | Приём текста (JSON: `sourceId, title, text, language, metadata`) |
@@ -95,9 +119,12 @@ curl -s -X POST http://localhost:8080/api/v1/pipeline \
 | `memory.store.mode` | `memory` | `postgres` (`application-docker.yml`) |
 | `memory.store.vector` | `memory` | `pgvector` |
 | `memory.store.graph` | `memory` | `neo4j` (опционально) |
-| `memory.ai.provider` | `deterministic` | `openai` · `ollama` |
+| `memory.ai.provider` | `deterministic` | `gigachat` · `openai` · `ollama` |
 | `memory.ai.embedding.provider` | `deterministic` | `spring-ai` |
-| `memory.ai.stt.provider` | `fixture` | `spring-ai` |
+| `memory.ai.stt.provider` | `fixture` | `spring-ai` · `whisper-http` |
+| `memory.auth.jwt-secret` | dev-значение | env `JWT_SECRET` (≥ 16 символов) |
+| `memory.auth.jwt-ttl-minutes` | `720` | env `JWT_TTL_MINUTES` |
+| `memory.ingest.ffmpeg-path` | `ffmpeg` | env `FFMPEG_PATH` |
 
 Локальный запуск с PostgreSQL+pgvector (нужен Docker):
 
@@ -118,7 +145,9 @@ docker compose up -d --build
 
 ## Качество
 
-- 94 юнит-теста, все зелёные офлайн; full-reactor `mvn install` — BUILD SUCCESS.
+- 110 юнит-тестов, все зелёные офлайн; full-reactor `mvn install` — BUILD SUCCESS.
+  В том числе наборы для веб-входа (`JwtServiceTest`, `AuthServiceTest`, `AuthApiIntegrationTest`) и
+  для Whisper-STT (`WhisperHttpSpeechToTextAdapterTest`).
 - Интеграционные тесты на реальном PostgreSQL + pgvector
   (`memory-app/src/test/java/.../PostgresPipelineIntegrationTest`) используют Testcontainers
   (образ `pgvector/pgvector:pg16`) и помечены тегом `integration`. Тег по умолчанию исключён

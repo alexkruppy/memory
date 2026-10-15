@@ -9,6 +9,10 @@ RUN mvn -B -pl memory-app -am install -DskipTests
 
 FROM eclipse-temurin:25-jre
 WORKDIR /app
+# ffmpeg — извлечение аудиодорожки из видео (канал «видео»).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 # Запуск от непривилегированного пользователя.
 RUN groupadd --system app && useradd --system --gid app app
 COPY --from=build /build/memory-app/target/memory-app-0.1.0-SNAPSHOT.jar app.jar

@@ -71,5 +71,39 @@ entities=$(curl -sf -H "X-API-Key: $API_KEY" "$API_URL/api/v1/knowledge/entities
 count=$(echo "$entities" | jq '. | length' 2>/dev/null || echo "0")
 echo "✓ $count entities"
 
+# 7. Web UI (SPA) is served at the root
+echo -n "7. Web UI (SPA) at /: "
+index_html=$(curl -sf "$API_URL/" 2>/dev/null || echo "") 
+if echo "$index_html" | grep -q "/js/app.js"; then
+    echo "✓ SPA served"
+else
+    echo "✗ index.html not found"; exit 1
+fi
+
+# 8. Login (JWT) and authenticated request
+echo -n "8. Login → JWT → /api/v1/meta: "
+admin_user="${ADMIN_USERNAME:-admin}"
+admin_pass="${ADMIN_PASSWORD:-admin123}"
+login=$(curl -sf -X POST "$API_URL/api/v1/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"username\":\"$admin_user\",\"password\":\"$admin_pass\"}" 2>/dev/null || echo "")
+token=$(echo "$login" | jq -r '.token // empty' 2>/dev/null || echo "")
+if [[ -z "$token" ]]; then echo "✗ login failed"; exit 1; fi
+meta_tenant=$(curl -sf -H "Authorization: Bearer $token" "$API_URL/api/v1/meta" | jq -r '.tenant // empty' 2>/dev/null || echo "")
+if [[ -n "$meta_tenant" ]]; then
+    echo "✓ token ok (tenant=$meta_tenant)"
+else
+    echo "✗ authenticated request failed"; exit 1
+fi
+
+# 9. Whisper STT service (informational — voice/video need it)
+echo -n "9. Whisper STT (/health): "
+whisper_url="${WHISPER_BASE_URL:-http://localhost:8000}"
+if curl -sf "$whisper_url/health" >/dev/null 2>&1; then
+    echo "✓ UP"
+else
+    echo "⚠ not reachable (голос/видео недоступны, остальное работает)"
+fi
+
 echo ""
 echo "✅ All verification checks passed!"

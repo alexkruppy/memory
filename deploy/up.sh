@@ -41,7 +41,7 @@ echo "   Build: ${BUILD_FLAG:-no}  Pull: ${PULL_FLAG:-no}"
 # Pull base images first (optional, speeds up build)
 if [[ -n "$PULL_FLAG" ]]; then
     echo "📥 Pulling base images..."
-    docker compose pull db graph
+    docker compose pull db graph whisper
 fi
 
 # Build and start (force rebuild by removing old image and builder cache)
@@ -56,7 +56,7 @@ docker compose up -d $BUILD_FLAG
 # Wait for health if not disabled
 if [[ -z "$HEALTHCHECK_FLAG" ]]; then
     echo "⏳ Waiting for services to become healthy..."
-    for svc in db graph app; do
+    for svc in db graph app whisper; do
         echo -n "   $svc: "
         for i in {1..60}; do
             status=$(docker inspect --format='{{.State.Health.Status}}' "memory-${svc}" 2>/dev/null || echo "none")
@@ -79,7 +79,9 @@ docker compose ps
 
 echo ""
 echo "🔗 Endpoints:"
+echo "   Web UI:    http://localhost:8080/"
 echo "   API:       http://localhost:8080"
 echo "   Health:    http://localhost:8080/actuator/health"
 echo "   Swagger:   http://localhost:8080/swagger-ui.html"
+echo "   Whisper:   http://localhost:8000 (STT)"
 echo "   Neo4j UI:  http://localhost:7474 (neo4j / \$NEO4J_PASSWORD)"

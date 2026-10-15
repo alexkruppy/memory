@@ -78,6 +78,17 @@ services:
       GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
       GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
       GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      # Веб-интерфейс: JWT-секрет и пользователь по умолчанию (создаётся один раз, если база пуста).
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-please-32-bytes-min}
+      JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-720}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Администратор}
+      # Распознавание речи: локальный Whisper (контейнер whisper).
+      MEMORY_AI_STT_PROVIDER: ${MEMORY_AI_STT_PROVIDER:-whisper-http}
+      WHISPER_BASE_URL: http://whisper:8000
+      WHISPER_MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-ru}
       JAVA_OPTS: ${JAVA_OPTS:--Xmx512m}
     ports:
       - "8080:8080"
@@ -88,6 +99,28 @@ services:
       retries: 10
       start_period: 40s
 
+  # Локальное распознавание речи (Whisper) с OpenAI-совместимым API: /v1/audio/transcriptions.
+  # Приложение обращается к нему по http://whisper:8000. Первый запуск скачивает модель.
+  whisper:
+    image: fedirz/faster-whisper-server:latest-cpu
+    container_name: memory-whisper
+    restart: unless-stopped
+    environment:
+      WHISPER__MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
+      WHISPER__COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      HF_HOME: /cache
+    ports:
+      - "8000:8000"
+    volumes:
+      - whispercache:/cache
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+
 volumes:
   pgdata:
   neo4jdata:
+  whispercache:

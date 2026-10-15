@@ -53,6 +53,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(ApiError.of("BAD_REQUEST", ex.getMessage(), false));
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> uploadTooLarge(
+            org.springframework.web.multipart.MaxUploadSizeExceededException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(ApiError.of("PAYLOAD_TOO_LARGE", "Файл слишком большой", false));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> unexpected(Exception ex) {
         log.error("Необработанная ошибка", ex);
@@ -65,6 +72,8 @@ public class GlobalExceptionHandler {
             case "CONTENT_NOT_FOUND", "ENTITY_NOT_FOUND", "FACT_NOT_FOUND", "DRAFT_NOT_FOUND" ->
                     HttpStatus.NOT_FOUND;
             case "INGESTION_ERROR" -> HttpStatus.UNPROCESSABLE_ENTITY;
+            case "INVALID_CREDENTIALS", "UNAUTHORIZED", "TOKEN_INVALID" -> HttpStatus.UNAUTHORIZED;
+            case "USER_NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "AI_PROVIDER_MISSING", "EMBEDDING_PROVIDER_MISSING", "STT_PROVIDER_MISSING" ->
                     HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.BAD_REQUEST;

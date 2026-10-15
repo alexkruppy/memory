@@ -1,0 +1,113 @@
+// Тонкая обёртка над fetch: сессия (JWT), обработка ошибок, загрузка файлов.
+
+const TOKEN_KEY = 'memory.token';
+const USER_KEY = 'memory.user';
+
+export class ApiError extends Error {
+    constructor(status, code, message, data) {
+        super(message);
+        this.status = status;
+        this.code = code;
+        this.data = data;
+    }
+}
+
+export const session = {
+    get token() {
+        return localStorage.getItem(TOKEN_KEY);
+    },
+    get user() {
+        try {
+            return JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+        } catch {
+            return null;
+        }
+    },
+    get isAuthenticated() {
+        return !!localStorage.getItem(TOKEN_KEY);
+    },
+    set(token, user) {
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(USER_KEY, JSON.stringify(user || null));
+    },
+    clear() {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+    }
+};
+
+async function request(path, { method = 'GET', body, headers = {} } = {}) {
+    const h = { Accept: 'application/json', ...headers };
+    if (session.token) {
+        h['Authorization'] = 'Bearer ' + session.token;
+    }
+    let payload = body;
+    if (body !== undefined && body !== null && !(body instanceof FormData)) {
+        h['Content-Type'] = 'application/json';
+        payload = JSON.stringify(body);
+    }
+    let res;
+    try {
+        res = await fetch(path, { method, headers: h, body: payload });
+    } catch (e) {
+        throw new ApiError(0, 'NETWORK', 'Сеть недоступна: ' + e.message);
+    }
+    if (res.status === 401) {
+        session.clear();
+        if (!location.hash.startsWith('#/login')) {
+            location.hash = '#/login';
+        }
+        throw new ApiError(401, 'UNAUTHORIZED', 'Требуется вход в систему');
+    }
+    const text = await res.text();
+    let data = null;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            data = text;
+        }
+    }
+    if (!res.ok) {
+        const code = (data && data.code) || 'ERROR';
+        const message = (data && data.message) || ('Ошибка ' + res.status);
+        throw new ApiError(res.status, code, message, data);
+    }
+    return data;
+}
+
+export const api = {
+    get: (path) => request(path),
+    post: (path, body) => request(path, { method: 'POST', body }),
+    upload: (path, formData) => request(path, { method: 'POST', body: formData }),
+
+    // --- доменные вызовы ---
+    login: (username, password) => request('/api/v1/auth/login', { method: 'POST', body: { username, password } }),
+    me: () => request('/api/v1/auth/me'),
+    logout: () => request('/api/v1/auth/logout', { method: 'POST' }),
+
+    meta: () => request('/api/v1/meta'),
+    stats: () => request('/api/v1/meta/stats'),
+
+    ingestText: (payload) => request('/api/v1/ingest/text', { method: 'POST', body: payload }),
+
+    search: (q, opts = {}) => {
+        const p = new URLSearchParams({ q, topK: opts.topK ?? 10 });
+        if (opts.types) p.set('types', opts.types);
+        if (opts.entityId) p.set('entityId', opts.entityId);
+        if (opts.graphDepth != null) p.set('graphDepth', opts.graphDepth);
+        return request('/api/v1/search?' + p.toString());
+    },
+
+    entities: (limit = 200) => request('/api/v1/knowledge/entities?limit=' + limit),
+    facts: (limit = 200, query) =>
+        request('/api/v1/knowledge/facts?limit=' + limit + (query ? '&query=' + encodeURIComponent(query) : '')),
+    relations: (limit = 200) => request('/api/v1/knowledge/relations?limit=' + limit),
+
+    content: (limit = 50) => request('/api/v1/content?limit=' + limit),
+    contentById: (id) => request('/api/v1/content/' + encodeURIComponent(id)),
+
+    drafts: (limit = 50) => request('/api/v1/contract/drafts?limit=' + limit),
+    draft: (id) => request('/api/v1/contract/drafts/' + encodeURIComponent(id)),
+    makeDraft: (payload) => request('/api/v1/contract/draft', { method: 'POST', body: payload })
+};
