@@ -77,7 +77,7 @@
                 <artifactId>json-schema-validator</artifactId>
                 <version>${networknt-json-schema.version}</version>
             </dependency>
-
+<!-- Внутренние модули -->
             <!-- Внутренние модули -->
             <dependency>
                 <groupId>com.enterprise.memory</groupId>
