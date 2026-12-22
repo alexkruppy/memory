@@ -14,6 +14,7 @@ export async function mountSearch(root, { params } = {}) {
                 <input class="input grow" id="q" placeholder="Что найти в памяти? Например: «условия поставки оборудования»" value="${esc(initial)}"/>
                 <select class="select" id="types" style="max-width:180px">
                     <option value="">Все типы</option>
+                    <option value="CONTENT">Материалы</option>
                     <option value="ENTITY">Сущности</option>
                     <option value="FACT">Факты</option>
                     <option value="RELATION">Связи</option>
@@ -61,7 +62,9 @@ function renderResults(out, res) {
     out.innerHTML = `
         <div class="card">
             <div class="card-head"><h3>Найдено: ${items.length}</h3>
-                <div class="spacer"></div><span class="badge brand">${esc(res.query || '')}</span></div>
+                <div class="spacer"></div>
+                <a class="btn soft sm" href="#/ask?q=${encodeURIComponent(res.query || '')}">💬 Спросить ИИ по запросу</a>
+                <span class="badge brand">${esc(res.query || '')}</span></div>
             <div class="grid" style="gap:12px">
                 ${items.map((it) => `
                     <div class="card" style="box-shadow:none;background:var(--panel-2)">
@@ -74,7 +77,11 @@ function renderResults(out, res) {
                         ${it.text ? `<div class="pre small">${esc(truncate(it.text, 320))}</div>` : ''}
                         ${it.quote ? `<blockquote style="margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--brand-soft);background:#fff;border-radius:0 8px 8px 0">${esc(truncate(it.quote, 240))}</blockquote>` : ''}
                         ${scoreBars(it.componentScores)}
-                        <div class="small muted mt">источник: <span class="mono">${esc(it.sourceId || '—')}</span></div>
+                        <div class="small muted mt">
+                            источник: <span class="mono">${esc(it.sourceId || '—')}</span>
+                            ${it.locator ? ` · место: <span class="badge">${esc(it.locator)}</span>` : ''}
+                            ${it.contentId ? ` · <a href="#/ask?q=${encodeURIComponent(res.query || '')}">спросить</a>` : ''}
+                        </div>
                     </div>`).join('')}
             </div>
             ${diag}

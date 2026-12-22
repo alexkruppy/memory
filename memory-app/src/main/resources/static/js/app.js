@@ -6,6 +6,7 @@ import { mountDashboard } from './views/dashboard.js';
 import { mountIngest } from './views/ingest.js';
 import { mountKnowledge } from './views/knowledge.js';
 import { mountSearch } from './views/search.js';
+import { mountAsk } from './views/ask.js';
 import { mountContracts } from './views/contracts.js';
 import { mountSettings } from './views/settings.js';
 
@@ -13,6 +14,7 @@ const ROUTES = {
     dashboard: { title: 'Обзор', sub: 'Состояние памяти и быстрые действия', icon: '📊', mount: mountDashboard },
     ingest: { title: 'Загрузка', sub: 'Текст, документы, голос и видео', icon: '➕', mount: mountIngest },
     knowledge: { title: 'Знания', sub: 'Сущности, факты и связи', icon: '🧠', mount: mountKnowledge },
+    ask: { title: 'Ответы', sub: 'Ответы на вопросы по памяти с цитатами', icon: '💬', mount: mountAsk },
     search: { title: 'Поиск', sub: 'Гибридный поиск: вектор + текст + граф', icon: '🔎', mount: mountSearch },
     contracts: { title: 'Договоры', sub: 'Черновики на основе памяти', icon: '📄', mount: mountContracts },
     settings: { title: 'Настройки', sub: 'Провайдеры, хранилища и профиль', icon: '⚙️', mount: mountSettings }
@@ -22,6 +24,7 @@ const NAV = [
     { route: 'dashboard', icon: '📊', label: 'Обзор' },
     { route: 'ingest', icon: '➕', label: 'Загрузка' },
     { route: 'knowledge', icon: '🧠', label: 'Знания' },
+    { route: 'ask', icon: '💬', label: 'Ответы' },
     { route: 'search', icon: '🔎', label: 'Поиск' },
     { route: 'contracts', icon: '📄', label: 'Договоры' },
     { route: 'settings', icon: '⚙️', label: 'Настройки' }

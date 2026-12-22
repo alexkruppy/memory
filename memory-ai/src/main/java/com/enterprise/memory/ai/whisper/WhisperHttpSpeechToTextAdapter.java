@@ -1,6 +1,7 @@
 package com.enterprise.memory.ai.whisper;
 
 import com.enterprise.memory.domain.error.MemoryException;
+import com.enterprise.memory.domain.model.Segment;
 import com.enterprise.memory.domain.model.TranscriptionResult;
 import com.enterprise.memory.domain.port.SpeechToTextPort;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -14,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,10 +81,12 @@ public class WhisperHttpSpeechToTextAdapter implements SpeechToTextPort {
             String effectiveLanguage = !detected.isBlank() ? detected
                     : (request.languageHint() != null && !request.languageHint().isBlank() ? request.languageHint()
                     : (language != null && !language.isBlank() ? language : "und"));
+            List<Segment> segments = parseSegments(node.path("segments"));
+            Duration duration = parseDuration(node.path("duration"), segments);
             Map<String, String> metadata = new LinkedHashMap<>();
             metadata.put("model", model);
             metadata.put("provider", providerId());
-            return new TranscriptionResult(text, effectiveLanguage, 1.0, providerId(), null, List.of(), metadata);
+            return new TranscriptionResult(text, effectiveLanguage, 1.0, providerId(), duration, segments, metadata);
         } catch (IOException e) {
             throw new MemoryException("STT_RESPONSE_INVALID", "Не удалось разобрать ответ Whisper", e, true);
         }
@@ -109,7 +113,9 @@ public class WhisperHttpSpeechToTextAdapter implements SpeechToTextPort {
             if (effectiveLanguage != null && !effectiveLanguage.isBlank()) {
                 writeField(out, boundary, "language", effectiveLanguage);
             }
-            writeField(out, boundary, "response_format", "json");
+            // verbose_json возвращает таймкоды сегментов — нужны для аудио/видео чанкинга по времени.
+            writeField(out, boundary, "response_format", "verbose_json");
+            writeField(out, boundary, "timestamp_granularities[]", "segment");
             writeField(out, boundary, "temperature", "0");
 
             String filename = request.filename() == null || request.filename().isBlank()
@@ -135,6 +141,36 @@ public class WhisperHttpSpeechToTextAdapter implements SpeechToTextPort {
         out.write(("Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         out.write(value.getBytes(StandardCharsets.UTF_8));
         out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static List<Segment> parseSegments(JsonNode array) {
+        if (array == null || !array.isArray()) {
+            return List.of();
+        }
+        List<Segment> segments = new ArrayList<>();
+        int index = 0;
+        for (JsonNode node : array) {
+            String text = node.path("text").asText("").strip();
+            if (text.isBlank()) {
+                continue;
+            }
+            long startMs = Math.max(0, Math.round(node.path("start").asDouble(0.0) * 1000.0));
+            long endMs = Math.max(startMs, Math.round(node.path("end").asDouble(0.0) * 1000.0));
+            segments.add(Segment.audio(index++, text,
+                    Duration.ofMillis(startMs), Duration.ofMillis(endMs), null));
+        }
+        return segments;
+    }
+
+    private static Duration parseDuration(JsonNode node, List<Segment> segments) {
+        double seconds = node.isNumber() ? node.asDouble() : 0.0;
+        if (seconds > 0) {
+            return Duration.ofMillis(Math.round(seconds * 1000.0));
+        }
+        if (!segments.isEmpty()) {
+            return segments.get(segments.size() - 1).end();
+        }
+        return null;
     }
 
     private static String stripTrailingSlash(String url) {

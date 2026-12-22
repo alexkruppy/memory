@@ -7,6 +7,7 @@ import com.enterprise.memory.domain.port.EmbeddingPort;
 import com.enterprise.memory.domain.port.KnowledgeRepository;
 import com.enterprise.memory.domain.port.LlmPort;
 import com.enterprise.memory.domain.port.SpeechToTextPort;
+import com.enterprise.memory.ingestion.ChunkingSettings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +28,7 @@ public class MetaController {
     private final ObjectProvider<LlmPort> llm;
     private final ObjectProvider<EmbeddingPort> embeddings;
     private final ObjectProvider<SpeechToTextPort> stt;
+    private final ObjectProvider<ChunkingSettings> chunking;
 
     private final String appName;
     private final String llmProvider;
@@ -39,6 +41,7 @@ public class MetaController {
     public MetaController(ContentRepository contents, KnowledgeRepository knowledge, DraftRepository drafts,
                           ObjectProvider<LlmPort> llm, ObjectProvider<EmbeddingPort> embeddings,
                           ObjectProvider<SpeechToTextPort> stt,
+                          ObjectProvider<ChunkingSettings> chunking,
                           @Value("${spring.application.name:memory}") String appName,
                           @Value("${memory.ai.provider:deterministic}") String llmProvider,
                           @Value("${memory.ai.embedding.provider:deterministic}") String embeddingProvider,
@@ -52,6 +55,7 @@ public class MetaController {
         this.llm = llm;
         this.embeddings = embeddings;
         this.stt = stt;
+        this.chunking = chunking;
         this.appName = appName;
         this.llmProvider = llmProvider;
         this.embeddingProvider = embeddingProvider;
@@ -70,6 +74,7 @@ public class MetaController {
         response.put("llm", provider(llmProvider, llm.getIfAvailable(), LlmPort::modelId));
         response.put("embedding", embeddingInfo());
         response.put("stt", provider(sttProvider, stt.getIfAvailable(), SpeechToTextPort::providerId));
+        response.put("chunking", chunking.getIfAvailable(ChunkingSettings::defaults));
         response.put("store", Map.of("mode", storeMode, "vector", vectorStore, "graph", graphStore));
         response.put("features", Map.of(
                 "channels", java.util.List.of("text", "document", "voice", "video"),

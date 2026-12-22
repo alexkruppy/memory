@@ -57,6 +57,14 @@ public class PipelineOrchestrator {
     }
 
     public PipelineResult run(PipelineRequest request) {
+        return run(request, null);
+    }
+
+    /**
+     * Runs pipeline. If preIngested is provided, INGEST step reuses it (preserving segments/metadata)
+     * instead of rebuilding content from plain text.
+     */
+    public PipelineResult run(PipelineRequest request, NormalizedContent preIngested) {
         PipelineRequest safe = request == null
                 ? PipelineRequest.text("system", "unknown", "empty", "")
                 : request;
@@ -67,8 +75,8 @@ public class PipelineOrchestrator {
         List<StepOutcome> outcomes = new ArrayList<>();
         List<String> errors = new ArrayList<>();
 
-        NormalizedContent content = null;
-        String contentId = null;
+        NormalizedContent content = preIngested;
+        String contentId = content == null ? null : content.contentId();
         KnowledgeValidator.ValidatedExtraction extraction = null;
         KnowledgeService.PersistedResult persisted = null;
         KnowledgeService.IndexResult indexed = null;
@@ -80,13 +88,18 @@ public class PipelineOrchestrator {
             try {
                 switch (step.type()) {
                     case INGEST -> {
-                        content = ingest(safe);
-                        if (safe.persist()) {
+                        if (content == null) {
+                            content = ingest(safe);
+                            if (safe.persist()) {
+                                contents.save(content);
+                            }
+                        } else if (safe.persist()) {
                             contents.save(content);
                         }
                         contentId = content.contentId();
                         stepCompleted(outcomes, step, stepStart, Map.of("contentId", contentId,
-                                "sourceType", content.sourceType().name(), "chars", content.text().length()));
+                                "sourceType", content.sourceType().name(), "chars", content.text().length(),
+                                "segments", content.segments().size()));
                     }
                     case INTERPRET -> {
                         extraction = knowledge.extract(content);

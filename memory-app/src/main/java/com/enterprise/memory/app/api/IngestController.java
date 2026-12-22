@@ -80,7 +80,7 @@ public class IngestController {
         String tenantId = TenantContext.tenantId();
         String sid = defaultSourceId(sourceId, "voice");
         PipelineResult result = ingest.ingestVoice(tenantId, sid, file.getOriginalFilename(),
-                file.getContentType(), bytesOf(file), languageOr(language), Map.of(),
+                file.getContentType(), bytesOf(file), title, languageOr(language), Map.of(),
                 parseContract(contract), Boolean.TRUE.equals(buildContract));
         audit.record("INGEST_VOICE", "content", sid, result.status().name(),
                 Map.of("contentId", String.valueOf(result.contentId()), "channel", "voice"));
@@ -98,7 +98,7 @@ public class IngestController {
         String tenantId = TenantContext.tenantId();
         String sid = defaultSourceId(sourceId, "video");
         PipelineResult result = ingest.ingestVideo(tenantId, sid, file.getOriginalFilename(),
-                file.getContentType(), bytesOf(file), languageOr(language), Map.of(),
+                file.getContentType(), bytesOf(file), title, languageOr(language), Map.of(),
                 parseContract(contract), Boolean.TRUE.equals(buildContract));
         audit.record("INGEST_VIDEO", "content", sid, result.status().name(),
                 Map.of("contentId", String.valueOf(result.contentId()), "channel", "video"));

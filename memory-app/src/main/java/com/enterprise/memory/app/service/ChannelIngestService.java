@@ -53,13 +53,27 @@ public class ChannelIngestService {
     public PipelineResult ingestVoice(String tenantId, String sourceId, String filename, String contentType,
                                       byte[] bytes, String language, Map<String, String> options,
                                       ContractDraftRequest contract, boolean buildContract) {
+        return ingestVoice(tenantId, sourceId, filename, contentType, bytes, null, language, options,
+                contract, buildContract);
+    }
+
+    public PipelineResult ingestVoice(String tenantId, String sourceId, String filename, String contentType,
+                                      byte[] bytes, String title, String language, Map<String, String> options,
+                                      ContractDraftRequest contract, boolean buildContract) {
         NormalizedContent normalized = ingestion.ingestAudio(tenantId, sourceId, filename, contentType, bytes,
-                language, options);
+                title, language, options);
         return persistAndRun(normalized, "voice", contract, buildContract);
     }
 
     public PipelineResult ingestVideo(String tenantId, String sourceId, String filename, String contentType,
                                       byte[] bytes, String language, Map<String, String> options,
+                                      ContractDraftRequest contract, boolean buildContract) {
+        return ingestVideo(tenantId, sourceId, filename, contentType, bytes, null, language, options,
+                contract, buildContract);
+    }
+
+    public PipelineResult ingestVideo(String tenantId, String sourceId, String filename, String contentType,
+                                      byte[] bytes, String title, String language, Map<String, String> options,
                                       ContractDraftRequest contract, boolean buildContract) {
         byte[] wav = audioExtractor.extractWavMono16k(bytes, filename);
         Map<String, String> merged = new LinkedHashMap<>();
@@ -69,7 +83,7 @@ public class ChannelIngestService {
         merged.put("originalFilename", filename == null ? "" : filename);
         merged.put("sourceContentType", contentType == null ? "" : contentType);
         NormalizedContent normalized = ingestion.ingestAudio(tenantId, sourceId, wavName(filename), "audio/wav",
-                wav, language, merged);
+                wav, title, language, merged);
         return persistAndRun(normalized, "video", contract, buildContract);
     }
 
@@ -77,16 +91,15 @@ public class ChannelIngestService {
                                          ContractDraftRequest contract, boolean buildContract) {
         Map<String, String> metadata = new LinkedHashMap<>(normalized.metadata());
         metadata.put("channel", channel);
-        // Сохраняем контент с корректным типом источника (TEXT/DOCUMENT/AUDIO) и каналом.
         NormalizedContent stored = new NormalizedContent(
                 normalized.contentId(), normalized.tenantId(), normalized.sourceId(), normalized.sourceType(),
                 normalized.title(), normalized.text(), normalized.language(), normalized.createdAt(),
                 metadata, normalized.segments());
         contents.save(stored);
-        // Конвейер запускаем по уже извлечённому тексту и не перезаписываем сохранённый контент (persist=false).
+        // Run pipeline with pre-ingested content to preserve source-aware segments (text/audio/video).
         return orchestrator.run(new PipelineRequest(
-                normalized.tenantId(), normalized.sourceId(), SourceType.TEXT,
-                normalized.title(), normalized.text(), metadata, contract, buildContract, false));
+                normalized.tenantId(), normalized.sourceId(), normalized.sourceType(),
+                normalized.title(), normalized.text(), metadata, contract, buildContract, false), stored);
     }
 
     private static String wavName(String filename) {

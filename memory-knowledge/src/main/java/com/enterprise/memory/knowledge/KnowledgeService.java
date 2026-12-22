@@ -5,11 +5,13 @@ import com.enterprise.memory.ai.validation.KnowledgeValidator;
 import com.enterprise.memory.domain.dto.ExtractedEntity;
 import com.enterprise.memory.domain.dto.ExtractedFact;
 import com.enterprise.memory.domain.dto.ExtractedRelation;
+import com.enterprise.memory.domain.dto.ExtractionPayload;
 import com.enterprise.memory.domain.model.EntityRelation;
 import com.enterprise.memory.domain.model.Evidence;
 import com.enterprise.memory.domain.model.MemoryEntity;
 import com.enterprise.memory.domain.model.MemoryFact;
 import com.enterprise.memory.domain.model.NormalizedContent;
+import com.enterprise.memory.domain.model.Segment;
 import com.enterprise.memory.domain.port.EmbeddingPort;
 import com.enterprise.memory.domain.port.GraphPort;
 import com.enterprise.memory.domain.port.KnowledgeRepository;
@@ -27,17 +29,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Сервис знаний: превращает нормализованный контент в проверенные сущности, факты и связи,
- * сохраняет их в хранилище знаний, синхронизирует граф и векторный индекс.
- *
- * <p>Три операции соответствуют шагам конвейера:
- * <ul>
- *   <li>{@link #extract} — интерпретация (INTERPRET);</li>
- *   <li>{@link #persist} — сохранение знаний + граф (PERSIST);</li>
- *   <li>{@link #index} — векторная индексация контента и знаний (INDEX).</li>
- * </ul>
- * Идентификаторы детерминированы от содержимого: повторная обработка не плодит дубликаты,
- * репозитории выполняют upsert.
+ * Knowledge layer: extraction, persistence, graph updates, and vector indexing.
+ * Supports source-aware chunked content (text/document/audio/video segments).
  */
 public class KnowledgeService {
 
@@ -56,13 +49,65 @@ public class KnowledgeService {
         this.embeddings = embeddings;
     }
 
-    /** Шаг INTERPRET: извлечь и провалидировать структуру знаний из контента. */
+    /**
+     * INTERPRET: extract entities/facts/relations from content.
+     * For heterogeneous sources content is chunked into segments; extraction runs per segment
+     * and results are merged so LLM sees focused context and evidence stays traceable.
+     */
     public KnowledgeValidator.ValidatedExtraction extract(NormalizedContent content) {
-        return interpreter.extract(content.sourceId(), content.sourceType(), content.title(),
-                content.text(), content.language());
+        List<Segment> segments = effectiveSegments(content);
+        if (segments.size() <= 1) {
+            Segment only = segments.isEmpty() ? null : segments.get(0);
+            String text = only == null ? content.text() : only.text();
+            return interpreter.extract(content.sourceId(), content.sourceType(), content.title(), text, content.language());
+        }
+
+        List<KnowledgeValidator.ValidatedExtraction> parts = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        RuntimeException firstFailure = null;
+        for (Segment segment : segments) {
+            String text = segment.text();
+            if (text == null || text.isBlank()) {
+                continue;
+            }
+            String title = (content.title() == null ? "" : content.title()) + " [" + segment.locator() + "]";
+            try {
+                KnowledgeValidator.ValidatedExtraction part = interpreter.extract(
+                        content.sourceId(), content.sourceType(), title, text, content.language());
+                if (part == null) {
+                    failures.add(segment.locator() + ": пустой ответ интерпретатора");
+                    continue;
+                }
+                parts.add(part);
+            } catch (RuntimeException e) {
+                if (firstFailure == null) {
+                    firstFailure = e;
+                }
+                String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                failures.add(segment.locator() + ": " + message);
+            }
+        }
+        if (parts.isEmpty()) {
+            if (firstFailure != null) {
+                throw firstFailure;
+            }
+            return interpreter.extract(content.sourceId(), content.sourceType(), content.title(), content.text(), content.language());
+        }
+        KnowledgeValidator.ValidatedExtraction merged = mergeExtractions(parts);
+        if (merged == null) {
+            throw new IllegalStateException("Не удалось объединить результаты извлечения знаний");
+        }
+        if (failures.isEmpty()) {
+            return merged;
+        }
+        List<String> warnings = new ArrayList<>(merged.warnings());
+        for (String failure : failures) {
+            warnings.add("Сегмент пропущен при извлечении знаний: " + failure);
+        }
+        return new KnowledgeValidator.ValidatedExtraction(merged.payload(), List.copyOf(warnings), merged.violations());
     }
 
-    /** Шаг PERSIST: сохранить сущности/факты/связи и отразить их в графе. */
+    /** PERSIST: save entities/facts/relations and update graph. */
     public PersistedResult persist(String tenantId, NormalizedContent content,
                                    KnowledgeValidator.ValidatedExtraction validated) {
         PreparedKnowledge prepared = prepare(tenantId, content, validated);
@@ -79,19 +124,34 @@ public class KnowledgeService {
                 prepared.relations().size());
     }
 
-    /** Шаг INDEX: векторизовать контент, сущности и факты. */
+    /**
+     * INDEX: index content segments, entities and facts into vector store.
+     * Segments are indexed individually for precise retrieval on heterogeneous sources.
+     */
     public IndexResult index(String tenantId, NormalizedContent content,
                              KnowledgeValidator.ValidatedExtraction validated) {
         PreparedKnowledge prepared = prepare(tenantId, content, validated);
         int count = 0;
 
-        if (!content.text().isBlank()) {
-            vectors.upsert(tenantId, "content:" + content.contentId(), RetrievalItemType.CONTENT,
-                    content.title() + ". " + content.text(), embeddings.embed(content.text()),
-                    Map.of("contentId", content.contentId(), "sourceId", content.sourceId(),
-                            "title", content.title() == null ? "" : content.title()));
+        List<Segment> segments = effectiveSegments(content);
+        for (Segment segment : segments) {
+            String segText = segment.text();
+            if (segText == null || segText.isBlank()) {
+                continue;
+            }
+            String title = content.title() == null ? "" : content.title();
+            String vectorText = (title.isBlank() ? "" : title + ". ") + segText;
+            Map<String, String> meta = new LinkedHashMap<>();
+            meta.put("contentId", content.contentId());
+            meta.put("sourceId", content.sourceId());
+            meta.put("title", title);
+            meta.put("locator", segment.locator());
+            meta.put("segmentIndex", String.valueOf(segment.index()));
+            vectors.upsert(tenantId, "content:" + content.contentId() + ":seg:" + segment.index(),
+                    RetrievalItemType.CONTENT, vectorText, embeddings.embed(segText), meta);
             count++;
         }
+
         for (MemoryEntity entity : prepared.entities()) {
             String text = entity.name()
                     + (entity.aliases().isEmpty() ? "" : " " + String.join(", ", entity.aliases()))
@@ -106,17 +166,20 @@ public class KnowledgeService {
             String text = fact.subjectName() + " " + fact.predicate() + ": "
                     + (fact.objectText() == null || fact.objectText().isBlank()
                     ? nv(fact.value()) : fact.objectText());
+            Map<String, String> meta = new LinkedHashMap<>();
+            meta.put("contentId", content.contentId());
+            meta.put("sourceId", content.sourceId());
+            meta.put("factId", fact.id());
+            meta.put("subjectId", fact.subjectId());
+            meta.put("title", fact.subjectName() + " - " + fact.predicate());
             vectors.upsert(tenantId, "fact:" + fact.id(), RetrievalItemType.FACT, text,
-                    embeddings.embed(text),
-                    Map.of("contentId", content.contentId(), "sourceId", content.sourceId(),
-                            "factId", fact.id(), "subjectId", fact.subjectId(),
-                            "title", fact.subjectName() + " — " + fact.predicate()));
+                    embeddings.embed(text), meta);
             count++;
         }
         return new IndexResult(count, embeddings.modelId());
     }
 
-    /** Сквозной сценарий: интерпретация + сохранение + индексация одним вызовом. */
+    /** Convenience: extract + persist + index. */
     public KnowledgeResult process(String tenantId, NormalizedContent content) {
         KnowledgeValidator.ValidatedExtraction validated = extract(content);
         PersistedResult persisted = persist(tenantId, content, validated);
@@ -126,6 +189,9 @@ public class KnowledgeService {
 
     private PreparedKnowledge prepare(String tenantId, NormalizedContent content,
                                       KnowledgeValidator.ValidatedExtraction validated) {
+        if (validated == null || validated.payload() == null) {
+            return new PreparedKnowledge(List.of(), List.of(), List.of());
+        }
         Map<String, String> entityIdsByCanonical = new LinkedHashMap<>();
         Map<String, String> entityNamesByCanonical = new LinkedHashMap<>();
         List<MemoryEntity> entities = new ArrayList<>();
@@ -133,7 +199,7 @@ public class KnowledgeService {
         for (ExtractedEntity extracted : validated.payload().entities()) {
             String canonical = TextSupport.canonicalize(extracted.name());
             if (entityIdsByCanonical.containsKey(canonical)) {
-                continue; // каноническое имя уже обработано в этой партии
+                continue;
             }
             String id = existingEntityId(tenantId, canonical).orElseGet(
                     () -> Ids.deterministic(tenantId, "entity", canonical));
@@ -201,8 +267,127 @@ public class KnowledgeService {
 
     private static List<Evidence> evidenceOf(NormalizedContent content, String quote, Double confidence) {
         String safeQuote = quote == null ? "" : quote.strip();
-        return List.of(Evidence.of(content.sourceId(), content.contentId(), safeQuote,
-                nvl(confidence, 0.6)));
+        String locator = null;
+        Integer charStart = null;
+        Integer charEnd = null;
+        if (!safeQuote.isBlank()) {
+            for (Segment segment : effectiveSegments(content)) {
+                String segText = segment.text();
+                if (segText == null || segText.isBlank()) {
+                    continue;
+                }
+                int pos = indexOfIgnoreCase(segText, safeQuote);
+                if (pos >= 0) {
+                    locator = segment.locator();
+                    charStart = pos;
+                    charEnd = pos + safeQuote.length();
+                    break;
+                }
+            }
+        }
+        return List.of(new Evidence(content.sourceId(), content.contentId(), locator, safeQuote,
+                charStart, charEnd, nvl(confidence, 0.6)));
+    }
+
+    private static List<Segment> effectiveSegments(NormalizedContent content) {
+        if (content == null) {
+            return List.of();
+        }
+        if (content.segments() != null && !content.segments().isEmpty()) {
+            return content.segments();
+        }
+        if (content.text() == null || content.text().isBlank()) {
+            return List.of();
+        }
+        return List.of(Segment.text(0, content.text()));
+    }
+
+    private static KnowledgeValidator.ValidatedExtraction mergeExtractions(List<KnowledgeValidator.ValidatedExtraction> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        if (parts.size() == 1) {
+            return parts.get(0);
+        }
+        List<ExtractedEntity> entities = new ArrayList<>();
+        List<ExtractedFact> facts = new ArrayList<>();
+        List<ExtractedRelation> relations = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        List<String> violations = new ArrayList<>();
+        String language = "und";
+        StringBuilder summary = new StringBuilder();
+
+        for (KnowledgeValidator.ValidatedExtraction part : parts) {
+            if (part == null || part.payload() == null) {
+                continue;
+            }
+            ExtractionPayload payload = part.payload();
+            if ("und".equals(language) && payload.language() != null && !payload.language().isBlank()) {
+                language = payload.language();
+            }
+            if (payload.summary() != null && !payload.summary().isBlank()) {
+                if (summary.length() > 0) {
+                    summary.append(" ");
+                }
+                if (summary.length() < 600) {
+                    summary.append(payload.summary().strip());
+                }
+            }
+            entities.addAll(payload.entities());
+            facts.addAll(payload.facts());
+            relations.addAll(payload.relations());
+            warnings.addAll(part.warnings());
+            violations.addAll(part.violations());
+        }
+
+        Map<String, ExtractedEntity> byCanonical = new LinkedHashMap<>();
+        for (ExtractedEntity entity : entities) {
+            if (entity == null || entity.name() == null || entity.name().isBlank()) {
+                continue;
+            }
+            String canonical = TextSupport.canonicalize(entity.name());
+            byCanonical.merge(canonical, entity, KnowledgeService::mergeEntities);
+        }
+
+        Map<String, ExtractedFact> factByKey = new LinkedHashMap<>();
+        for (ExtractedFact fact : facts) {
+            if (fact == null || fact.subject() == null || fact.predicate() == null) {
+                continue;
+            }
+            String key = TextSupport.canonicalize(fact.subject()) + "|"
+                    + TextSupport.canonicalize(fact.predicate()) + "|"
+                    + TextSupport.canonicalize(nv(fact.object())) + "|"
+                    + TextSupport.canonicalize(nv(fact.value()));
+            factByKey.putIfAbsent(key, fact);
+        }
+        Map<String, ExtractedRelation> relByKey = new LinkedHashMap<>();
+        for (ExtractedRelation rel : relations) {
+            if (rel == null || rel.from() == null || rel.to() == null) {
+                continue;
+            }
+            String key = TextSupport.canonicalize(rel.from()) + "|"
+                    + TextSupport.canonicalize(rel.kind()) + "|"
+                    + TextSupport.canonicalize(rel.to());
+            relByKey.putIfAbsent(key, rel);
+        }
+
+        ExtractionPayload merged = new ExtractionPayload(
+                language,
+                summary.toString().strip(),
+                new ArrayList<>(byCanonical.values()),
+                new ArrayList<>(factByKey.values()),
+                new ArrayList<>(relByKey.values()),
+                List.copyOf(warnings));
+        return new KnowledgeValidator.ValidatedExtraction(merged, warnings, violations);
+    }
+
+    private static int indexOfIgnoreCase(String haystack, String needle) {
+        if (haystack == null || needle == null || needle.isEmpty()) {
+            return -1;
+        }
+        String h = haystack.toLowerCase(Locale.ROOT);
+        String n = needle.toLowerCase(Locale.ROOT);
+        return h.indexOf(n);
     }
 
     private static String nv(String value) {
@@ -215,6 +400,10 @@ public class KnowledgeService {
 
     private static double nvl(Double value, double fallback) {
         return value == null ? fallback : Math.max(0.0, Math.min(1.0, value));
+    }
+
+    private static double nvl(Double value) {
+        return value == null ? 0.0 : value;
     }
 
     private static java.util.Set<String> setOf(List<String> values) {
@@ -231,7 +420,21 @@ public class KnowledgeService {
         return Map.copyOf(values);
     }
 
-    /** Итог обработки одного контента. */
+    private static ExtractedEntity mergeEntities(ExtractedEntity a, ExtractedEntity b) {
+        List<String> aliases = new ArrayList<>(a.aliases());
+        if (!TextSupport.canonicalize(a.name()).equals(TextSupport.canonicalize(b.name()))
+                && !aliases.contains(b.name())) {
+            aliases.add(b.name());
+        }
+        aliases.addAll(b.aliases());
+        Map<String, String> attributes = new LinkedHashMap<>(a.attributes());
+        attributes.putAll(b.attributes());
+        double confidence = Math.max(nvl(a.confidence()), nvl(b.confidence()));
+        return new ExtractedEntity(a.name(), a.kind(), aliases.stream().distinct().toList(),
+                attributes, confidence, a.quote() != null ? a.quote() : b.quote());
+    }
+
+    /** Extraction + persist + index result. */
     public record KnowledgeResult(
             String contentId,
             KnowledgeValidator.ValidatedExtraction extraction,
@@ -250,11 +453,9 @@ public class KnowledgeService {
         }
     }
 
-    /** Количество сохранённых знаний. */
     public record PersistedResult(int entities, int facts, int relations) {
     }
 
-    /** Количество векторизованных элементов. */
     public record IndexResult(int items, String model) {
     }
 

@@ -2,6 +2,7 @@ package com.enterprise.memory.retrieval;
 
 import com.enterprise.memory.domain.model.MemoryFact;
 import com.enterprise.memory.domain.model.NormalizedContent;
+import com.enterprise.memory.domain.model.Segment;
 import com.enterprise.memory.domain.port.ContentRepository;
 import com.enterprise.memory.domain.port.EmbeddingPort;
 import com.enterprise.memory.domain.port.GraphPort;
@@ -130,11 +131,29 @@ public class HybridRetrievalService {
             int rank = 0;
             for (NormalizedContent content : contents.searchText(tenantId, query.text(), query.topK())) {
                 rank++;
-                int matchCount = matchCount(content.title() + " " + content.text(), query.text());
+                int matches = matchCount(content.title() + " " + content.text(), query.text());
+                Segment bestSegment = null;
+                int bestSegmentMatches = 0;
+                if (content.segments() != null) {
+                    for (Segment segment : content.segments()) {
+                        if (segment == null || segment.text() == null || segment.text().isBlank()) {
+                            continue;
+                        }
+                        int segmentMatches = matchCount(segment.text(), query.text());
+                        if (segmentMatches > bestSegmentMatches) {
+                            bestSegmentMatches = segmentMatches;
+                            bestSegment = segment;
+                        }
+                    }
+                }
+                String text = bestSegment == null ? content.text() : bestSegment.text();
+                String locator = bestSegment == null ? null : bestSegment.locator();
+                String quote = bestSegment == null ? null : bestSentence(bestSegment.text(), query.text());
+                double score = rrfScore(rank) + textScore(matches);
                 items.add(new RetrievedItem(RetrievalItemType.CONTENT, "content:" + content.contentId(),
-                        content.title(), truncate(content.text(), 500), rrfScore(rank) + textScore(matchCount),
-                        content.sourceId(), content.contentId(), null, null,
-                        Map.of("text", rrfScore(rank) + textScore(matchCount))));
+                        content.title(), truncate(text, 500), score,
+                        content.sourceId(), content.contentId(), locator, quote,
+                        Map.of("text", score)));
             }
         }
         if (query.itemTypes().contains(RetrievalItemType.FACT)) {
@@ -197,6 +216,30 @@ public class HybridRetrievalService {
             }
         }
         return count;
+    }
+
+    private static String bestSentence(String text, String query) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String[] sentences = text.split("(?<=[.!?])\\s+|\\n+");
+        String best = null;
+        int bestMatches = 0;
+        for (String sentence : sentences) {
+            String candidate = sentence.strip();
+            if (candidate.isBlank()) {
+                continue;
+            }
+            int matches = matchCount(candidate, query);
+            if (matches > bestMatches) {
+                bestMatches = matches;
+                best = candidate;
+            }
+        }
+        if (best == null || bestMatches == 0) {
+            return truncate(text.strip(), 300);
+        }
+        return truncate(best, 300);
     }
 
     private static String truncate(String text, int max) {

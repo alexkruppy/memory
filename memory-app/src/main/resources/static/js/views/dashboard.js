@@ -17,6 +17,7 @@ export async function mountDashboard(root) {
                 <div class="card-head"><h3>Быстрые действия</h3></div>
                 <div class="grid" style="gap:10px">
                     <a class="btn soft" href="#/ingest">➕ Загрузить материал</a>
+                    <a class="btn ghost" href="#/ask">💬 Спросить память</a>
                     <a class="btn ghost" href="#/search">🔎 Найти в памяти</a>
                     <a class="btn ghost" href="#/contracts">📄 Собрать черновик договора</a>
                     <a class="btn ghost" href="#/knowledge">🧠 Открыть граф знаний</a>
