@@ -1,0 +1,9 @@
+{
+    auto_https disable_redirects
+    default_sni 192.168.1.70
+}
+
+https://192.168.1.70 {
+    tls internal
+    reverse_proxy app:8080
+}

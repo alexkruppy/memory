@@ -108,6 +108,23 @@ services:
       retries: 10
       start_period: 40s
 
+  # HTTPS-прокси для браузерного микрофона: getUserMedia работает только в secure context.
+  # Caddy с внутренним CA выпускает самоподписанный сертификат для IP сервера.
+  proxy:
+    image: caddy:2-alpine
+    container_name: memory-proxy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "443:443"
+      - "8443:443"
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+
   # Локальное распознавание речи (Whisper) с OpenAI-совместимым API: /v1/audio/transcriptions.
   # Приложение обращается к нему по http://whisper:8000. Первый запуск скачивает модель.
   whisper:
@@ -133,3 +150,4 @@ volumes:
   pgdata:
   neo4jdata:
   whispercache:
+  caddydata:
