@@ -82,19 +82,19 @@ public class JdbcContentRepository implements ContentRepository {
 
     @Override
     public List<NormalizedContent> searchText(String tenantId, String query, int limit) {
-        List<String> tokens = TextSupport.tokens(query).stream().limit(6).toList();
-        if (tokens.isEmpty()) {
+        List<String> terms = TextSupport.searchTerms(query).stream().limit(6).toList();
+        if (terms.isEmpty()) {
             return findAll(tenantId, limit);
         }
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS
                 + " FROM memory_content WHERE tenant_id = ? AND (");
         List<Object> params = new ArrayList<>(List.of(tenantId));
-        for (int i = 0; i < tokens.size(); i++) {
+        for (int i = 0; i < terms.size(); i++) {
             if (i > 0) {
                 sql.append(" OR ");
             }
-            sql.append("LOWER(text || ' ' || title) LIKE ?");
-            params.add("%" + tokens.get(i) + "%");
+            sql.append("LOWER(REPLACE(COALESCE(text,'') || ' ' || COALESCE(title,''), 'ё', 'е')) LIKE ?");
+            params.add("%" + terms.get(i) + "%");
         }
         sql.append(") ORDER BY created_at DESC LIMIT ?");
         params.add(limit);

@@ -123,6 +123,26 @@ class HybridRetrievalServiceTest {
     }
 
     @Test
+    @DisplayName("Вопрос в косвенном падеже находит загруженную речь по основе слова")
+    void inflectedQuestionFindsContent() {
+        contents.save(new NormalizedContent("c-sausage", "t1", "voice-1797968839782", SourceType.AUDIO,
+                "voice.webm", "Сорокопчёные колбасы покупайте на азон по выгодным ценам. "
+                + "Быстрая и бесплатная доставка. Стартовая цена 50 рублей.",
+                "ru", Instant.parse("2026-12-22T19:47:46Z"), Map.of(), List.of()));
+        contents.save(new NormalizedContent("c-java", "t1", "doc-java", SourceType.DOCUMENT,
+                "developer.pdf", "Java разработчик, микросервисы и архитектура систем.",
+                "ru", Instant.parse("2026-12-22T19:48:00Z"), Map.of(), List.of()));
+
+        RetrievalResult result = service.search("t1",
+                RetrievalQuery.simple("Что ты знаешь о колбасе?", 8));
+
+        assertThat(result.items()).anyMatch(i -> i.itemType() == RetrievalItemType.CONTENT
+                && "voice-1797968839782".equals(i.sourceId())
+                && i.text().contains("колбас"));
+        assertThat(result.items()).noneMatch(i -> "doc-java".equals(i.sourceId()));
+    }
+
+    @Test
     @DisplayName("RRF стабильно объединяет ранжирования разных каналов")
     void rrfMergeWorks() {
         var one = List.of(

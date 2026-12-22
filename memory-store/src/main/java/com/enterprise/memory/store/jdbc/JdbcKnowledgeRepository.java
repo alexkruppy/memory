@@ -246,20 +246,20 @@ public class JdbcKnowledgeRepository implements KnowledgeRepository {
 
     @Override
     public List<MemoryFact> searchFacts(String tenantId, String query, int limit) {
-        List<String> tokens = TextSupport.tokens(query).stream().limit(6).toList();
-        if (tokens.isEmpty()) {
+        List<String> terms = TextSupport.searchTerms(query).stream().limit(6).toList();
+        if (terms.isEmpty()) {
             return findAllFacts(tenantId, limit);
         }
         StringBuilder sql = new StringBuilder("SELECT " + FACT_COLUMNS
                 + " FROM memory_fact WHERE tenant_id = ? AND (");
         List<Object> params = new ArrayList<>(List.of(tenantId));
-        for (int i = 0; i < tokens.size(); i++) {
+        for (int i = 0; i < terms.size(); i++) {
             if (i > 0) {
                 sql.append(" OR ");
             }
-            sql.append("LOWER(coalesce(subject_name,'') || ' ' || coalesce(predicate,'') || ' '"
-                    + " || coalesce(object_text,'') || ' ' || coalesce(fact_value,'')) LIKE ?");
-            params.add("%" + tokens.get(i) + "%");
+            sql.append("LOWER(REPLACE(coalesce(subject_name,'') || ' ' || coalesce(predicate,'') || ' '"
+                    + " || coalesce(object_text,'') || ' ' || coalesce(fact_value,''), 'ё', 'е')) LIKE ?");
+            params.add("%" + terms.get(i) + "%");
         }
         sql.append(") ORDER BY created_at DESC LIMIT ?");
         params.add(limit);

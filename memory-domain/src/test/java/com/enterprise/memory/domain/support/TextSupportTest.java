@@ -44,6 +44,18 @@ class TextSupportTest {
     }
 
     @Test
+    @DisplayName("searchTerms убирает служебные слова и нормализует русские окончания")
+    void searchTerms() {
+        assertThat(TextSupport.searchTerms("Что ты знаешь о колбасе?"))
+                .containsExactly("колбас");
+        assertThat(TextSupport.searchTerms("Расскажи про сорокопчёные колбасы"))
+                .containsExactly("сорокопчен", "колбас");
+        assertThat(TextSupport.searchTerms("Кто продаёт колбасу на озон?"))
+                .containsExactly("продает", "колбас", "озон");
+        assertThat(TextSupport.containsSearchTerm("Сорокопчёные колбасы", "сорокопчен")).isTrue();
+    }
+
+    @Test
     @DisplayName("indexOfIgnoreCase находит фрагмент независимо от регистра")
     void indexOf() {
         assertThat(TextSupport.indexOfIgnoreCase("Срок оплаты 30 дней", "срок ОПЛАТЫ"))

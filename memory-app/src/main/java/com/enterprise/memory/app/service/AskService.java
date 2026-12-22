@@ -7,6 +7,7 @@ import com.enterprise.memory.domain.port.LlmPort;
 import com.enterprise.memory.domain.retrieval.RetrievalQuery;
 import com.enterprise.memory.domain.retrieval.RetrievalResult;
 import com.enterprise.memory.domain.retrieval.RetrievedItem;
+import com.enterprise.memory.domain.support.TextSupport;
 import com.enterprise.memory.retrieval.HybridRetrievalService;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Ответы на вопросы по корпоративной памяти с цитатами.
@@ -26,13 +26,6 @@ import java.util.regex.Pattern;
  */
 @Service
 public class AskService {
-
-    private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{Nd}]+");
-    private static final Set<String> STOP = Set.of(
-            "что", "как", "где", "когда", "кто", "какой", "какая", "какие", "каком", "каких",
-            "для", "при", "про", "или", "если", "это", "этот", "эта", "эти", "был", "была",
-            "было", "были", "есть", "по", "на", "не", "ни", "но", "из", "от", "до", "за",
-            "the", "and", "for", "with", "what", "when", "where", "which", "who", "how", "is", "are");
 
     private final HybridRetrievalService retrieval;
     private final LlmPort llm;
@@ -179,10 +172,9 @@ public class AskService {
             if (s.isBlank()) {
                 continue;
             }
-            String lower = s.toLowerCase(Locale.ROOT);
             int score = 0;
-            for (String token : tokens) {
-                if (lower.contains(token)) {
+            for (String term : tokens) {
+                if (TextSupport.containsSearchTerm(s, term)) {
                     score++;
                 }
             }
@@ -195,18 +187,7 @@ public class AskService {
     }
 
     private static List<String> tokens(String text) {
-        List<String> out = new ArrayList<>();
-        if (text == null) {
-            return out;
-        }
-        var matcher = TOKEN.matcher(text.toLowerCase(Locale.ROOT));
-        while (matcher.find()) {
-            String token = matcher.group();
-            if (token.length() >= 3 && !STOP.contains(token)) {
-                out.add(token);
-            }
-        }
-        return out;
+        return TextSupport.searchTerms(text);
     }
 
     private static String safe(String value) {

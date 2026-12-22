@@ -42,6 +42,15 @@ class InMemoryContentRepositoryTest {
     }
 
     @Test
+    @DisplayName("Текстовый поиск находит слово в другой падежной форме")
+    void searchTextMatchesInflectedQuery() {
+        repo.save(content("c1", "voice.webm",
+                "Сорокопчёные колбасы покупайте на азон по выгодным ценам."));
+        List<NormalizedContent> hits = repo.searchText("t1", "Что ты знаешь о колбасе?", 10);
+        assertThat(hits).extracting(NormalizedContent::contentId).containsExactly("c1");
+    }
+
+    @Test
     @DisplayName("findAll возвращает последние по времени создания")
     void findAllOrdering() {
         Instant base = Instant.parse("2026-01-01T00:00:00Z");

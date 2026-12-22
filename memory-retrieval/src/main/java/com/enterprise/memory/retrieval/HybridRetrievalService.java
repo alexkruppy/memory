@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -52,10 +53,16 @@ public class HybridRetrievalService {
 
         // 1. Семантический канал
         List<RetrievedItem> vectorHits = vectorSearch(tenantId, query);
-        merge(merged, vectorHits, "vector");
 
         // 2. Текстовый канал (контент + факты)
         List<RetrievedItem> keywordHits = keywordSearch(tenantId, query);
+
+        // Детерминированные hash-эмбеддинги дают много случайного шума. Если
+        // текстовый канал уже нашёл совпадения, не разбавляем ими контекст ответа.
+        if (!keywordHits.isEmpty() && isDeterministicEmbeddings()) {
+            vectorHits = List.of();
+        }
+        merge(merged, vectorHits, "vector");
         merge(merged, keywordHits, "text");
 
         // 3. Граф знаний: расширение от заданной сущности
@@ -164,7 +171,9 @@ public class HybridRetrievalService {
                 items.add(item);
             }
         }
-        return items;
+        return items.stream()
+                .sorted(Comparator.comparingDouble(RetrievedItem::score).reversed())
+                .toList();
     }
 
     private List<RetrievedItem> graphSearch(String tenantId, RetrievalQuery query) {
@@ -208,10 +217,15 @@ public class HybridRetrievalService {
         return Math.min(0.5, matchCount * 0.1);
     }
 
+    private boolean isDeterministicEmbeddings() {
+        String model = embeddings.modelId();
+        return model != null && model.toLowerCase(Locale.ROOT).contains("deterministic");
+    }
+
     private static int matchCount(String haystack, String query) {
         int count = 0;
-        for (String token : TextSupport.tokens(query)) {
-            if (TextSupport.containsIgnoreCase(haystack, token)) {
+        for (String term : TextSupport.searchTerms(query)) {
+            if (TextSupport.containsSearchTerm(haystack, term)) {
                 count++;
             }
         }

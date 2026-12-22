@@ -39,7 +39,7 @@ public class InMemoryContentRepository implements ContentRepository {
 
     @Override
     public List<NormalizedContent> searchText(String tenantId, String query, int limit) {
-        return sorted(tenantId, limit, tokens(query));
+        return sorted(tenantId, limit, terms(query));
     }
 
     @Override
@@ -55,8 +55,9 @@ public class InMemoryContentRepository implements ContentRepository {
         }
         List<NormalizedContent> result = new ArrayList<>();
         for (NormalizedContent content : bucket.values()) {
-            String haystack = content.text() + " " + content.title();
-            String lower = haystack.toLowerCase(java.util.Locale.ROOT);
+            String haystack = (content.text() == null ? "" : content.text()) + " "
+                    + (content.title() == null ? "" : content.title());
+            String lower = TextSupport.foldYo(haystack).toLowerCase(java.util.Locale.ROOT);
             if (requiredTokens.isEmpty() || requiredTokens.stream().allMatch(lower::contains)) {
                 result.add(content);
             }
@@ -66,11 +67,11 @@ public class InMemoryContentRepository implements ContentRepository {
         return List.copyOf(result.subList(0, size));
     }
 
-    private static List<String> tokens(String query) {
+    private static List<String> terms(String query) {
         if (query == null || query.isBlank()) {
             return List.of();
         }
-        return TextSupport.tokens(query).stream().limit(6).toList();
+        return TextSupport.searchTerms(query).stream().limit(6).toList();
     }
 
     void clear() {

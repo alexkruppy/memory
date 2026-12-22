@@ -144,17 +144,17 @@ public class InMemoryKnowledgeRepository implements KnowledgeRepository {
         if (bucket == null || query == null || query.isBlank()) {
             return List.of();
         }
-        List<String> tokens = TextSupport.tokens(query).stream().limit(8).toList();
-        if (tokens.isEmpty()) {
+        List<String> terms = TextSupport.searchTerms(query).stream().limit(8).toList();
+        if (terms.isEmpty()) {
             return List.of();
         }
         List<ScoredFact> scored = new ArrayList<>();
         for (MemoryFact fact : bucket.values()) {
-            String haystack = (fact.subjectName() + " " + fact.predicate() + " " + fact.objectText()
-                    + " " + nvl(fact.value())).toLowerCase(Locale.ROOT);
+            String haystack = TextSupport.foldYo(fact.subjectName() + " " + fact.predicate() + " "
+                    + fact.objectText() + " " + nvl(fact.value())).toLowerCase(Locale.ROOT);
             int hits = 0;
-            for (String token : tokens) {
-                if (haystack.contains(token)) {
+            for (String term : terms) {
+                if (haystack.contains(term)) {
                     hits++;
                 }
             }
