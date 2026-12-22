@@ -131,12 +131,14 @@ function voicePanel() {
                 <div class="spacer" style="flex:1"></div>
                 <span class="small muted" id="v-hint">Запишите голосовое сообщение прямо в браузере</span>
             </div>
+            <div id="v-mic-note" class="notice" style="display:none;margin-top:10px"></div>
             <audio id="v-audio" controls hidden></audio>
         </div>
         <div class="mt">
             <div class="field">
                 <label>…или загрузите аудиофайл</label>
                 <input type="file" id="v-file" accept="audio/*,.webm,.wav,.mp3,.ogg,.m4a"/>
+                <div class="small muted" id="v-fname"></div>
             </div>
         </div>
         ${metaBlock('v', false)}
@@ -258,8 +260,11 @@ function bindPanel(panel, tab, result) {
         const recBtn = panel.querySelector('#v-rec');
         const dot = panel.querySelector('#v-dot');
         const time = panel.querySelector('#v-time');
+        const hint = panel.querySelector('#v-hint');
+        const micNote = panel.querySelector('#v-mic-note');
         const audio = panel.querySelector('#v-audio');
         const fileInput = panel.querySelector('#v-file');
+        const fileName = panel.querySelector('#v-fname');
         const submitBtn = panel.querySelector('#v-submit');
         let recorder = null;
         let chunks = [];
@@ -268,10 +273,27 @@ function bindPanel(panel, tab, result) {
         let blob = null;
         let activeStream = null;
 
+        const hasMediaDevices = !!(navigator.mediaDevices
+            && typeof navigator.mediaDevices.getUserMedia === 'function');
+        const hasRecorder = hasMediaDevices && typeof window.MediaRecorder !== 'undefined';
+        if (!hasRecorder) {
+            recBtn.disabled = true;
+            recBtn.textContent = '🎙️ Микрофон недоступен';
+            hint.textContent = 'Запись с микрофона недоступна в этом окружении';
+            micNote.style.display = 'block';
+            micNote.innerHTML = '<strong>Микрофон недоступен.</strong> Браузер разрешает запись только по '
+                + '<strong>HTTPS</strong> или на <strong>localhost</strong>. Загрузите готовый аудиофайл '
+                + '(WAV, MP3, M4A, OGG, WEBM) в поле ниже — он будет распознан и обработан так же.';
+        }
+
         const resetTimer = () => { seconds = 0; time.textContent = '00:00'; };
         const refreshSubmit = () => { submitBtn.disabled = !(blob || fileInput.files[0]); };
 
         recBtn.addEventListener('click', async () => {
+            if (!hasRecorder) {
+                toast('Микрофон доступен только по HTTPS или на localhost. Используйте загрузку аудиофайла ниже.', 'err');
+                return;
+            }
             if (recorder && recorder.state === 'recording') {
                 recorder.stop();
                 return;
@@ -279,10 +301,17 @@ function bindPanel(panel, tab, result) {
             try {
                 activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
             } catch (e) {
-                toast('Нет доступа к микрофону: ' + e.message, 'err');
+                const reason = (e && (e.name === 'NotAllowedError'
+                    ? 'разрешение на микрофон не выдано'
+                    : (e.message || e.name))) || 'неизвестная ошибка';
+                toast('Не удалось включить микрофон: ' + reason + '. Можно загрузить аудиофайл ниже.', 'err');
                 return;
             }
-            const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+            let mime = '';
+            try {
+                mime = typeof MediaRecorder.isTypeSupported === 'function'
+                    && MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+            } catch { /* ignore */ }
             recorder = new MediaRecorder(activeStream, mime ? { mimeType: mime } : undefined);
             chunks = [];
             recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
@@ -293,6 +322,7 @@ function bindPanel(panel, tab, result) {
                 dot.style.visibility = 'hidden';
                 recBtn.textContent = '🎙️ Записать заново';
                 recBtn.classList.remove('danger');
+                if (fileName) fileName.textContent = 'Запись с микрофона · ' + fmtTime(seconds);
                 clearInterval(timer);
                 if (activeStream) activeStream.getTracks().forEach((t) => t.stop());
                 activeStream = null;
@@ -307,7 +337,13 @@ function bindPanel(panel, tab, result) {
         });
 
         fileInput.addEventListener('change', () => {
-            if (fileInput.files[0]) { blob = null; audio.hidden = true; }
+            if (fileInput.files[0]) {
+                blob = null;
+                audio.hidden = true;
+                if (fileName) fileName.textContent = fileInput.files[0].name + ' · ' + humanSize(fileInput.files[0].size);
+            } else if (fileName) {
+                fileName.textContent = '';
+            }
             refreshSubmit();
         });
 
