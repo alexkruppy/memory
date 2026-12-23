@@ -19,6 +19,7 @@ import com.enterprise.memory.ai.deterministic.FixtureTranscriptionAdapter;
 import com.enterprise.memory.ai.gigachat.GigaChatClient;
 import com.enterprise.memory.ai.gigachat.GigaChatLlmClient;
 import com.enterprise.memory.ai.gigachat.GigaChatSettings;
+import com.enterprise.memory.ai.openai.OpenAiCompatibleLlmClient;
 import com.enterprise.memory.ai.parse.AiOutputParser;
 import com.enterprise.memory.ai.parse.JsonSchemaValidator;
 import com.enterprise.memory.ai.prompt.PromptLibrary;
@@ -94,6 +95,27 @@ public class AiConfiguration {
     public LlmPort ollamaLlmPort(ObjectProvider<ChatModel> chatModel,
                                  @Value("${memory.ai.model:llama3.1}") String modelId) {
         return springAiLlmPort(chatModel, modelId, "ollama");
+    }
+
+    /**
+     * OpenAI-совместимый API (например OpenScale): нативный REST-клиент с HTTP/1.1 и /chat/completions.
+     * Не зависит от Spring AI ChatModel и не конфликтует с OpenAI-профилем.
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = "memory.ai.provider", havingValue = "openscale")
+    public LlmPort openAiCompatibleLlmPort(
+            @Value("${memory.ai.openscale.base-url:https://api.openscale.so/v1}") String baseUrl,
+            @Value("${memory.ai.openscale.api-key:}") String apiKey,
+            @Value("${memory.ai.openscale.model:deepseek/deepseek-v4.1-flash}") String model,
+            @Value("${memory.ai.openscale.reasoning-effort:none}") String reasoningEffort,
+            @Value("${memory.ai.openscale.temperature:0.1}") double temperature,
+            @Value("${memory.ai.openscale.max-tokens:8192}") int maxTokens,
+            @Value("${memory.ai.openscale.connect-timeout-ms:10000}") long connectTimeoutMs,
+            @Value("${memory.ai.openscale.request-timeout-ms:15000}") long requestTimeoutMs,
+            @Value("${memory.ai.openscale.gzip-request:true}") boolean gzipRequest,
+            @Value("${memory.ai.openscale.max-attempts:3}") int maxAttempts) {
+        return new OpenAiCompatibleLlmClient(baseUrl, apiKey, model, reasoningEffort, temperature, maxTokens,
+                Duration.ofMillis(connectTimeoutMs), Duration.ofMillis(requestTimeoutMs), gzipRequest, maxAttempts);
     }
 
     /**

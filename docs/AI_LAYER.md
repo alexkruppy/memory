@@ -8,7 +8,7 @@
 
 | Порт | Свойство | Значения | Bean |
 |---|---|---|---|
-| LLM | `memory.ai.provider` | `deterministic` (default) · `openai` · `ollama` | `DeterministicLlmClient` / `SpringAiLlmClient` |
+| LLM | `memory.ai.provider` | `deterministic` (default) · `openai` · `openscale` · `ollama` | `DeterministicLlmClient` / `SpringAiLlmClient` / `OpenAiCompatibleLlmClient` |
 | Модель LLM | `memory.ai.model` | `gpt-4o-mini` (default) · `llama3.1` (ollama) | — |
 | Эмбеддинги | `memory.ai.embedding.provider` | `deterministic` (default) · `spring-ai` | `DeterministicEmbeddingAdapter` / `SpringAiEmbeddingAdapter` |
 | Размерность | `memory.ai.embedding.dimensions` | `384` (детерминированные) | — |
@@ -51,6 +51,42 @@ java -jar memory-app/target/memory-app-0.1.0-SNAPSHOT.jar --spring.profiles.acti
 **Почему в базовом `application.yml` стоит `spring.ai.model.*: none` и dummy-ключ:** авто-конфигурации
 Spring AI active по умолчанию (`matchIfMissing=true`) и падают на старте без ключа. Базовые
 настройки их выключают; профиль `openai` снова включает и подставляет реальные ключи.
+
+## Профиль `openscale` (OpenAI-совместимый API)
+
+Профиль `docker,openscale` включает нативный `OpenAiCompatibleLlmClient` для
+`https://api.openscale.so/v1` (модель по умолчанию `deepseek/deepseek-v4.1-flash`, `reasoning_effort=none`).
+Детерминированные эмбеддинги и `whisper-http` STT при этом не меняются.
+
+Переменные окружения / `.env`:
+
+```bash
+SPRING_PROFILES_ACTIVE=docker,openscale
+MEMORY_AI_PROVIDER=openscale
+OPENAI_API_KEY=...                    # ключ OpenScale, только в .env, не коммитить
+OPENAI_BASE_URL=https://api.openscale.so/v1
+OPENAI_MODEL=deepseek/deepseek-v4.1-flash
+OPENAI_REASONING_EFFORT=none
+OPENAI_TEMPERATURE=0.1
+OPENAI_MAX_TOKENS=8192
+OPENAI_GZIP_REQUEST=true              # включено по умолчанию
+# OPENSCALE_HOST_IP=104.21.58.189      # IPv4 Cloudflare-края для docker-compose extra_hosts
+```
+
+Особенности обхода зависаний OpenScale/Cloudflare:
+
+- JSON-запрос сжимается gzip (`Content-Encoding: gzip`): без сжатия тела около 4 КБ и больше
+  могут зависать до таймаута.
+- Ответ читается через `BodyHandlers.ofInputStream()` инкрементально; чтение завершается, как только
+  получен полный JSON-объект. Это защищает от отсутствующего финального нулевого chunk
+  (`Transfer-Encoding: chunked`) со стороны Cloudflare.
+- В `docker-compose.yml` для `api.openscale.so` задан `extra_hosts` с IPv4-адресом
+  `104.21.58.189` (переопределяется `OPENSCALE_HOST_IP`), чтобы контейнер не выбирал
+  недоступный/зависающий edge или IPv6.
+- Таймаут одной попытки — `memory.ai.openscale.request-timeout-ms` (15 с), число попыток —
+  `memory.ai.openscale.max-attempts` (3). При зависании/сетевой ошибке запрос повторяется;
+  это позволяет пережить периодические «залипания» OpenScale/Cloudflare без 60-секундного
+  ожидания и без немедленного перехода на экстрактивный fallback.
 
 ## Ollama
 

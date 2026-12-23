@@ -9,6 +9,8 @@ import com.enterprise.memory.domain.retrieval.RetrievalResult;
 import com.enterprise.memory.domain.retrieval.RetrievedItem;
 import com.enterprise.memory.domain.support.TextSupport;
 import com.enterprise.memory.retrieval.HybridRetrievalService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -26,6 +28,8 @@ import java.util.Set;
  */
 @Service
 public class AskService {
+
+    private static final Logger log = LoggerFactory.getLogger(AskService.class);
 
     private final HybridRetrievalService retrieval;
     private final LlmPort llm;
@@ -112,6 +116,8 @@ public class AskService {
                     deterministic = response.deterministic();
                 }
             } catch (RuntimeException e) {
+                log.warn("LLM answer failed, using extractive fallback: {}: {}",
+                        e.getClass().getSimpleName(), e.getMessage());
                 answer = extractiveAnswer(cleanQuestion, items);
                 model = llm.modelId();
                 deterministic = true;

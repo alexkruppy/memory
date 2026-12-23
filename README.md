@@ -135,7 +135,7 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 | `memory.store.mode` | `memory` | `postgres` (`application-docker.yml`) |
 | `memory.store.vector` | `memory` | `pgvector` |
 | `memory.store.graph` | `memory` | `neo4j` (опционально) |
-| `memory.ai.provider` | `deterministic` | `gigachat` · `openai` · `ollama` |
+| `memory.ai.provider` | `deterministic` | `gigachat` · `openai` · `openscale` · `ollama` |
 | `memory.ai.embedding.provider` | `deterministic` | `spring-ai` |
 | `memory.ai.stt.provider` | `fixture` | `spring-ai` · `whisper-http` |
 | `memory.auth.jwt-secret` | dev-значение | env `JWT_SECRET` (≥ 16 символов) |
@@ -150,6 +150,8 @@ docker compose up -d --build
 ```
 
 Профиль `openai` (реальные модели): `java -jar memory-app/target/memory-app-0.1.0-SNAPSHOT.jar --spring.profiles.active=openai` при `OPENAI_API_KEY=…` (подробнее в [docs/AI_LAYER.md](docs/AI_LAYER.md)).
+
+Профиль `openscale` (OpenAI-совместимый API, например `https://api.openscale.so/v1` с моделью `deepseek/deepseek-v4.1-flash`): `SPRING_PROFILES_ACTIVE=docker,openscale`, `MEMORY_AI_PROVIDER=openscale`; ключ и параметры задаются через `OPENAI_API_KEY` и `OPENAI_*` в `.env`. Клиент сжимает запросы gzip и читает ответ до закрытия JSON-объекта; в Docker профиль фиксирует IPv4-адрес Cloudflare-края через `OPENSCALE_HOST_IP` (подробнее в [docs/AI_LAYER.md](docs/AI_LAYER.md)).
 
 ## Документация
 
