@@ -149,8 +149,8 @@ export const api = {
 
     ingestText: (payload) => request('/api/v1/ingest/text', { method: 'POST', body: payload }),
 
-    ask: (question, topK = 8) =>
-        request('/api/v1/ask', { method: 'POST', body: { question, topK } }),
+    ask: (question, topK = 8, freeStyle = false) =>
+        request('/api/v1/ask', { method: 'POST', body: { question, topK, freeStyle } }),
 
     search: (q, opts = {}) => {
         const p = new URLSearchParams({ q, topK: opts.topK ?? 10 });

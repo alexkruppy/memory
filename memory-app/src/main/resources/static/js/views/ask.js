@@ -13,19 +13,27 @@ export async function mountAsk(root) {
             <div class="card-head">
                 <h3>Вопрос к корпоративной памяти</h3>
                 <div class="spacer"></div>
-                <span class="badge brand">ответы с цитатами</span>
+                <span class="badge brand">цитаты и свободный стиль</span>
             </div>
             <form id="a-form">
                 <div class="field">
                     <label for="a-q">Что вы хотите узнать?</label>
                     <textarea class="textarea" id="a-q" style="min-height:92px"
-                        placeholder="Например: какие условия оплаты согласованы с ООО «Ромашка» и в каких документах это указано?"></textarea>
+                        placeholder="Например: «Привет, как дела?» или «Какие условия оплаты согласованы с ООО «Ромашка»?»"></textarea>
                     <div class="small muted" style="margin-top:5px">Enter — отправить, Shift+Enter — новая строка.</div>
                 </div>
                 <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
                     <div class="field" style="margin:0;max-width:170px">
                         <label for="a-topk">Фрагментов (topK)</label>
                         <input class="input" id="a-topk" type="number" min="1" max="20" value="8"/>
+                    </div>
+                    <div class="voice-row">
+                        <label class="check" for="a-free">
+                            <input type="checkbox" id="a-free"/>
+                            <span class="voice-ico" aria-hidden="true">💬</span>
+                            <span>Свободный стиль</span>
+                        </label>
+                        <span class="voice-note">Без поиска по памяти и цитат — для приветствий и общих вопросов</span>
                     </div>
                     <div class="voice-row">
                         <label class="check" for="a-voice">
@@ -39,7 +47,8 @@ export async function mountAsk(root) {
                     <button class="btn" id="a-go" type="submit">Спросить память</button>
                 </div>
             </form>
-            <div class="small muted mt">Гибридный поиск (вектор + полнотекст + граф) находит фрагменты, а модель формирует ответ и ссылается на источники.
+            <div class="small muted mt">Обычный режим ищет по корпоративной памяти (вектор + полнотекст + граф) и ссылается на источники.
+                На приветствия и вопросы вроде «как дела» ассистент ответит живо сам, а «Свободный стиль» включает такую беседу для любого вопроса — без поиска и цитат.
                 Голосовые ответы синтезируются прямо в браузере через Web Speech API.</div>
         </div>
         <div id="a-out" class="mt"></div>`;
@@ -47,10 +56,16 @@ export async function mountAsk(root) {
     const form = root.querySelector('#a-form');
     const q = root.querySelector('#a-q');
     const topk = root.querySelector('#a-topk');
+    const freeToggle = root.querySelector('#a-free');
     const out = root.querySelector('#a-out');
     const btn = root.querySelector('#a-go');
     const voiceToggle = root.querySelector('#a-voice');
     const voiceNote = root.querySelector('#a-voice-note');
+
+    const idleLabel = () => (freeToggle.checked ? 'Спросить в свободном стиле' : 'Спросить память');
+    freeToggle.addEventListener('change', () => {
+        if (!btn.disabled) btn.textContent = idleLabel();
+    });
 
     const supported = !!SYNTH;
     let autoSpeak = supported && readVoicePreference();
@@ -173,6 +188,7 @@ export async function mountAsk(root) {
     async function run() {
         if (btn.disabled) return;
         const question = q.value.trim();
+        const freeStyle = freeToggle.checked;
         if (!question) {
             toast('Введите вопрос', 'err');
             return;
@@ -181,9 +197,9 @@ export async function mountAsk(root) {
         stopSpeaking();
         lastAnswer = '';
         btn.innerHTML = '<span class="spinner sm"></span> Думаем…';
-        out.innerHTML = spinner('Ищем по памяти и готовим ответ…');
+        out.innerHTML = spinner(freeStyle ? 'Готовим свободный ответ…' : 'Ищем по памяти и готовим ответ…');
         try {
-            const res = await api.ask(question, Number(topk.value) || 8);
+            const res = await api.ask(question, Number(topk.value) || 8, freeStyle);
             lastAnswer = res.answer || '';
             out.innerHTML = renderAnswer(res, supported);
             speakBtn = out.querySelector('#a-speak');
@@ -198,7 +214,7 @@ export async function mountAsk(root) {
             out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
         } finally {
             btn.disabled = false;
-            btn.textContent = 'Спросить память';
+            btn.textContent = idleLabel();
         }
     }
 
@@ -226,10 +242,16 @@ export async function mountAsk(root) {
 
 function renderAnswer(res, voiceSupported) {
     const citations = res.citations || [];
+    const diag = res.diagnostics || {};
+    const free = diag.mode === 'free' || diag.freeStyle === true;
     const answer = esc(res.answer || '').replaceAll('\n', '<br/>');
-    const meta = res.deterministic
+    const modeBadge = free ? badge('свободный стиль', 'brand') : badge('ответ по памяти', 'ok');
+    const meta = `${modeBadge} ${res.deterministic
         ? badge('детерминированный ответ', '')
-        : badge('LLM', 'brand');
+        : badge('LLM', 'brand')}`;
+    const sourceInfo = free
+        ? 'Свободный ответ без поиска по памяти и цитат'
+        : `Источников: ${citations.length}${diag.retrieved != null ? ' · найдено фрагментов: ' + esc(diag.retrieved) : ''}`;
     return `
         <div class="card">
             <div class="card-head">
@@ -240,7 +262,7 @@ function renderAnswer(res, voiceSupported) {
                 ${res.model ? `<span class="small muted mono">${esc(res.model)}</span>` : ''}
             </div>
             <div class="pre answer-text">${answer}</div>
-            <div class="small muted mt">Источников: ${citations.length}${res.diagnostics && res.diagnostics.retrieved != null ? ' · найдено фрагментов: ' + esc(res.diagnostics.retrieved) : ''}
+            <div class="small muted mt">${sourceInfo}
                 ${voiceSupported ? ' · голос: синтез речи браузера' : ''}</div>
         </div>
         ${citations.length ? `<div class="card mt">

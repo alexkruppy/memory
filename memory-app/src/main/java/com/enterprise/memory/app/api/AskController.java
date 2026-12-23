@@ -24,6 +24,6 @@ public class AskController {
     @PostMapping
     public AskResponse ask(@Valid @RequestBody AskRequest request) {
         return askService.ask(TenantContext.tenantId(), request.question(),
-                request.topK() == null ? 8 : request.topK());
+                request.topK() == null ? 8 : request.topK(), request.freeStyleEnabled());
     }
 }

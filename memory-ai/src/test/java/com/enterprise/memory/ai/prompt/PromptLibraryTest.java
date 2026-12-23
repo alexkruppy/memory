@@ -17,7 +17,12 @@ class PromptLibraryTest {
     @DisplayName("Библиотека загружает все промпты из classpath")
     void loadsTemplates() {
         assertThat(library.ids())
-                .contains("knowledge-extraction", "content-summary", "contract-sections");
+                .contains("knowledge-extraction", "content-summary", "contract-sections",
+                        "answer-with-citations", "free-style");
+        PromptTemplate freeStyle = library.get("free-style");
+        assertThat(freeStyle.temperature()).isPositive();
+        assertThat(freeStyle.system()).contains("свободном стиле");
+        assertThat(freeStyle.user()).contains("{{question}}");
     }
 
     @Test
