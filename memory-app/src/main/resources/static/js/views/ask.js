@@ -1,11 +1,9 @@
-import { api, session } from '../api.js';
+import { api } from '../api.js';
 import { esc, badge, emptyState, toast, truncate, bindFormEnter } from '../ui.js';
 
 const TYPE_LABELS = { ENTITY: 'Сущность', FACT: 'Факт', RELATION: 'Связь', CONTENT: 'Материал' };
 const VOICE_KEY = 'memory.voice.auto';
-const HISTORY_KEY_PREFIX = 'memory.ask.history.v1:';
 const MAX_UI_HISTORY = 24;
-const MAX_API_HISTORY = 12;
 const MAX_HISTORY_CONTENT_CHARS = 4000;
 const MAX_RECORD_SECONDS = 60;
 const SYNTH = ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined')
@@ -26,7 +24,8 @@ export async function mountAsk(root) {
                     <textarea class="textarea" id="a-q" style="min-height:92px"
                         placeholder="Например: «Привет, как дела?» или «Какие условия оплаты согласованы с ООО «Ромашка»?»"></textarea>
                     <div class="small muted" style="margin-top:5px">Enter — отправить, Shift+Enter — новая строка.
-                        Предыдущие реплики диалога передаются модели, поэтому можно спрашивать «а какие сроки?» и «а что ещё?».</div>
+                        Контекст каждого режима сохраняется отдельно: свободный стиль и поиск по памяти не смешиваются,
+                        поэтому можно спрашивать «а какие сроки?» и «а что ещё?».</div>
                 </div>
                 <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
                     <div class="field" style="margin:0;max-width:170px">
@@ -57,6 +56,7 @@ export async function mountAsk(root) {
             </form>
             <div class="small muted mt">Обычный режим ищет по корпоративной памяти (вектор + полнотекст + граф) и ссылается на источники.
                 На приветствия и вопросы вроде «как дела» ассистент ответит живо сам, а «Свободный стиль» включает такую беседу для любого вопроса — без поиска и цитат.
+                У обычного режима и свободного стиля отдельные сохраняемые контексты; «Новый диалог» очищает только текущий режим.
                 Голосовой вопрос распознаётся Whisper и сразу отправляется в память; сама запись вопроса в память не сохраняется.
                 Голосовые ответы синтезируются прямо в браузере через Web Speech API.</div>
         </div>
@@ -75,7 +75,16 @@ export async function mountAsk(root) {
 
     const idleLabel = () => (freeToggle.checked ? 'Спросить в свободном стиле' : 'Спросить память');
     freeToggle.addEventListener('change', () => {
-        if (!busy && !recording) btn.textContent = idleLabel();
+        if (busy || clearing || recording || micStarting) {
+            freeToggle.checked = activeMode === 'free';
+            return;
+        }
+        stopSpeaking();
+        errorMessage = '';
+        syncGlobals();
+        render();
+        loadModeHistory(activeMode, true);
+        btn.textContent = idleLabel();
     });
 
     const supported = !!SYNTH;
@@ -84,11 +93,20 @@ export async function mountAsk(root) {
     let speaking = false;
     let speakSession = 0;
     let speakBtn = null;
+    let histories = { free: [], memory: [] };
+    let responses = { free: null, memory: null };
+    let loadedModes = { free: false, memory: false };
+    let loadingModes = { free: false, memory: false };
+    let loadSeq = { free: 0, memory: 0 };
+    let loadPromises = { free: null, memory: null };
+    let historyVersions = { free: 0, memory: 0 };
+    let activeMode = modeOf(freeToggle.checked);
+    let history = histories[activeMode];
     let lastAnswer = '';
-    let lastResponse = null;
-    let history = loadHistory();
+    let lastResponse = responses[activeMode];
     let errorMessage = '';
     let busy = false;
+    let clearing = false;
     let pending = null;
     let elapsedTimer = null;
     let unmounted = false;
@@ -104,11 +122,6 @@ export async function mountAsk(root) {
     let recordTimer = null;
     let recordSeconds = 0;
     let cancelRecording = false;
-
-    if (history.length) {
-        const lastAssistant = [...history].reverse().find((m) => m.role === 'assistant');
-        lastAnswer = lastAssistant ? lastAssistant.content : '';
-    }
 
     if (supported) {
         voiceToggle.checked = autoSpeak;
@@ -141,44 +154,82 @@ export async function mountAsk(root) {
         showMicIdle();
     }
 
-    function historyKey() {
-        const user = session.user || {};
-        return HISTORY_KEY_PREFIX + (user.username || user.displayName || 'anon');
+    function modeOf(free) {
+        return free ? 'free' : 'memory';
     }
 
-    function loadHistory() {
-        try {
-            const parsed = JSON.parse(sessionStorage.getItem(historyKey()) || '[]');
-            if (!Array.isArray(parsed)) return [];
-            return parsed
-                .filter((m) => m && (m.role === 'user' || m.role === 'assistant')
-                    && typeof m.content === 'string' && m.content.trim())
-                .map((m) => ({
-                    role: m.role,
-                    content: m.content.trim().slice(0, MAX_HISTORY_CONTENT_CHARS)
-                }))
-                .slice(-MAX_UI_HISTORY);
-        } catch {
-            return [];
-        }
+    function normalizeHistory(raw) {
+        if (!Array.isArray(raw)) return [];
+        return raw
+            .filter((m) => m && (m.role === 'user' || m.role === 'assistant')
+                && typeof m.content === 'string' && m.content.trim())
+            .map((m) => ({
+                role: m.role,
+                content: m.content.trim().slice(0, MAX_HISTORY_CONTENT_CHARS)
+            }))
+            .slice(-MAX_UI_HISTORY);
     }
 
-    function saveHistory() {
-        try {
-            if (history.length) sessionStorage.setItem(historyKey(), JSON.stringify(history));
-            else sessionStorage.removeItem(historyKey());
-        } catch { /* sessionStorage может быть недоступен */ }
+    function syncGlobals() {
+        activeMode = modeOf(freeToggle.checked);
+        history = histories[activeMode];
+        lastResponse = responses[activeMode];
+        const lastAssistant = [...history].reverse().find((m) => m.role === 'assistant');
+        lastAnswer = lastAssistant ? lastAssistant.content : '';
     }
 
-    function apiHistory() {
-        return history.slice(-MAX_API_HISTORY);
+    function loadModeHistory(mode, force = false) {
+        if (loadingModes[mode] && loadPromises[mode]) return loadPromises[mode];
+        if (!force && loadedModes[mode]) return Promise.resolve(histories[mode]);
+        const seq = ++loadSeq[mode];
+        const version = historyVersions[mode];
+        loadingModes[mode] = true;
+        if (mode === activeMode) render();
+        const promise = (async () => {
+            try {
+                const res = await api.askHistory(mode);
+                if (unmounted || seq !== loadSeq[mode]) return;
+                if (historyVersions[mode] === version) {
+                    histories[mode] = normalizeHistory(res && res.messages);
+                }
+                loadedModes[mode] = true;
+            } catch (e) {
+                if (!unmounted && seq === loadSeq[mode] && mode === activeMode) {
+                    errorMessage = e.message || 'Не удалось загрузить сохранённый контекст';
+                    render();
+                }
+            } finally {
+                if (!unmounted && seq === loadSeq[mode]) {
+                    loadingModes[mode] = false;
+                    loadPromises[mode] = null;
+                    if (mode === activeMode) {
+                        syncGlobals();
+                        render();
+                    }
+                }
+            }
+            return histories[mode];
+        })();
+        loadPromises[mode] = promise;
+        return promise;
     }
 
-    function addTurn(question, answer) {
-        history.push({ role: 'user', content: String(question || '').trim().slice(0, MAX_HISTORY_CONTENT_CHARS) });
-        history.push({ role: 'assistant', content: String(answer || '').trim().slice(0, MAX_HISTORY_CONTENT_CHARS) });
-        history = history.slice(-MAX_UI_HISTORY);
-        saveHistory();
+    function ensureModeLoaded(mode) {
+        if (loadingModes[mode] && loadPromises[mode]) return loadPromises[mode];
+        if (loadedModes[mode]) return Promise.resolve(histories[mode]);
+        return loadModeHistory(mode);
+    }
+
+    function addTurn(mode, question, answer) {
+        const list = [...histories[mode]];
+        const userContent = String(question || '').trim().slice(0, MAX_HISTORY_CONTENT_CHARS);
+        const assistantContent = String(answer || '').trim().slice(0, MAX_HISTORY_CONTENT_CHARS);
+        if (userContent) list.push({ role: 'user', content: userContent });
+        if (assistantContent) list.push({ role: 'assistant', content: assistantContent });
+        histories[mode] = list.slice(-MAX_UI_HISTORY);
+        historyVersions[mode]++;
+        loadedModes[mode] = true;
+        if (mode === activeMode) syncGlobals();
     }
 
     function readVoicePreference() {
@@ -289,16 +340,30 @@ export async function mountAsk(root) {
         }
     });
 
-    function clearDialog() {
-        if (recording || busy) return;
+    async function clearDialog() {
+        if (recording || busy || clearing) return;
+        const mode = activeMode;
         stopSpeaking();
-        history = [];
-        lastResponse = null;
-        lastAnswer = '';
+        clearing = true;
         errorMessage = '';
-        saveHistory();
+        syncControls();
         render();
-        q.focus();
+        try {
+            await api.clearAskHistory(mode);
+            histories[mode] = [];
+            responses[mode] = null;
+            historyVersions[mode]++;
+            loadedModes[mode] = true;
+            if (mode === activeMode) syncGlobals();
+            q.focus();
+        } catch (e) {
+            errorMessage = e.message || 'Не удалось очистить контекст диалога';
+            toast(errorMessage, 'err');
+        } finally {
+            clearing = false;
+            syncControls();
+            if (!unmounted) render();
+        }
     }
 
     function showMicIdle() {
@@ -315,9 +380,10 @@ export async function mountAsk(root) {
     }
 
     function syncControls() {
-        btn.disabled = busy || recording || micStarting;
-        micBtn.disabled = !hasRecorder || busy || micStarting;
-        if (!busy && !recording && !micStarting) {
+        btn.disabled = busy || clearing || recording || micStarting;
+        micBtn.disabled = !hasRecorder || busy || clearing || micStarting;
+        freeToggle.disabled = busy || clearing || recording || micStarting;
+        if (!busy && !clearing && !recording && !micStarting) {
             btn.textContent = idleLabel();
         }
         if (!hasRecorder) return;
@@ -367,9 +433,10 @@ export async function mountAsk(root) {
     }
 
     async function runTyped() {
-        if (busy || recording || micStarting) return;
+        if (busy || clearing || recording || micStarting) return;
         const question = q.value.trim();
-        const freeStyle = freeToggle.checked;
+        const requestMode = modeOf(freeToggle.checked);
+        const freeStyle = requestMode === 'free';
         if (!question) {
             toast('Введите вопрос', 'err');
             return;
@@ -379,12 +446,12 @@ export async function mountAsk(root) {
         startBusy('text', question,
             freeStyle ? 'Готовим свободный ответ…' : 'Ищем по памяти и готовим ответ…');
         try {
-            const res = await api.ask(question, limit, freeStyle, apiHistory());
+            await ensureModeLoaded(requestMode);
+            const res = await api.ask(question, limit, freeStyle);
             const recognized = String(res.question || question).trim() || question;
             const answer = res.answer || '';
-            lastResponse = res;
-            lastAnswer = answer;
-            addTurn(recognized, answer);
+            responses[requestMode] = res;
+            addTurn(requestMode, recognized, answer);
             q.value = '';
             finishBusy();
             render();
@@ -399,16 +466,17 @@ export async function mountAsk(root) {
 
     async function askVoice(file) {
         const limit = Number(topk.value) || 8;
-        const freeStyle = freeToggle.checked;
+        const requestMode = modeOf(freeToggle.checked);
+        const freeStyle = requestMode === 'free';
         stopSpeaking();
         startBusy('voice', '', 'Распознаём речь и ищем ответ…');
         try {
-            const res = await api.askVoice(file, limit, freeStyle, apiHistory());
+            await ensureModeLoaded(requestMode);
+            const res = await api.askVoice(file, limit, freeStyle);
             const transcript = String(res.question || '').trim() || 'Голосовой вопрос';
             const answer = res.answer || '';
-            lastResponse = res;
-            lastAnswer = answer;
-            addTurn(transcript, answer);
+            responses[requestMode] = res;
+            addTurn(requestMode, transcript, answer);
             q.value = transcript;
             finishBusy();
             render();
@@ -435,7 +503,7 @@ export async function mountAsk(root) {
     }
 
     function startRecording() {
-        if (!hasRecorder || busy || recording || micStarting) return;
+        if (!hasRecorder || busy || clearing || recording || micStarting) return;
         errorMessage = '';
         micStarting = true;
         syncControls();
@@ -537,9 +605,20 @@ export async function mountAsk(root) {
     function render() {
         const errorHtml = errorMessage ? `<div class="notice err">${esc(errorMessage)}</div>` : '';
         if (!history.length && !lastResponse && !pending) {
-            out.innerHTML = errorHtml + emptyState('💬', 'Задайте вопрос',
-                'Память ответит по загруженным документам, заметкам, аудио и видео и покажет цитаты. '
-                + 'Можно задать вопрос голосом или включить «Озвучивать ответ».');
+            if (loadingModes[activeMode]) {
+                out.innerHTML = errorHtml + `<div class="card">
+                    <div class="card-head">
+                        <h3>Диалог</h3>
+                        ${badge(activeMode === 'free' ? 'контекст: свободный стиль' : 'контекст: поиск по памяти', 'brand')}
+                        <div class="spacer"></div>
+                        <span class="small muted"><span class="spinner sm"></span> Загружаем сохранённый контекст…</span>
+                    </div>
+                </div>`;
+            } else {
+                out.innerHTML = errorHtml + emptyState('💬', 'Задайте вопрос',
+                    'Память ответит по загруженным документам, заметкам, аудио и видео и покажет цитаты. '
+                    + 'Можно задать вопрос голосом или включить «Озвучивать ответ».');
+            }
             speakBtn = null;
             return;
         }
@@ -575,9 +654,10 @@ export async function mountAsk(root) {
                 <div class="card-head">
                     <h3>Диалог</h3>
                     <span class="badge">${userTurns} ${plural(userTurns, ['вопрос', 'вопроса', 'вопросов'])}</span>
-                    ${apiHistory().length ? badge('контекст: ' + apiHistory().length, 'brand') : ''}
+                    ${badge(activeMode === 'free' ? 'контекст: свободный стиль' : 'контекст: поиск по памяти', 'brand')}
+                    ${loadingModes[activeMode] ? '<span class="small muted"><span class="spinner sm"></span> обновляем…</span>' : ''}
                     <div class="spacer"></div>
-                    <button class="btn ghost sm" id="a-clear" type="button" ${(busy || recording) ? 'disabled' : ''}>Новый диалог</button>
+                    <button class="btn ghost sm" id="a-clear" type="button" ${(busy || clearing || recording) ? 'disabled' : ''}>Новый диалог</button>
                 </div>
                 <div class="chat-log">${items}${thinking}</div>
             </div>
@@ -585,7 +665,9 @@ export async function mountAsk(root) {
         speakBtn = out.querySelector('#a-speak');
     }
 
+    syncGlobals();
     render();
+    loadModeHistory(activeMode, true);
 
     const initialQuestion = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
     if (initialQuestion) {

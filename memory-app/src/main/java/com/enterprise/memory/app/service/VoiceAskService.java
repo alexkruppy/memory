@@ -13,21 +13,21 @@ import java.util.Map;
 
 /**
  * Голосовой вопрос к памяти: распознаёт короткую запись через STT и передаёт
- * текст в {@link AskService}. В отличие от голосового канала загрузки, запись
- * вопроса не сохраняется как материал корпоративной памяти.
+ * текст в {@link AskConversationService}. В отличие от голосового канала загрузки,
+ * запись вопроса не сохраняется как материал корпоративной памяти.
  */
 @Service
 public class VoiceAskService {
 
     private final SpeechToTextPort stt;
-    private final AskService askService;
+    private final AskConversationService conversations;
 
-    public VoiceAskService(SpeechToTextPort stt, AskService askService) {
+    public VoiceAskService(SpeechToTextPort stt, AskConversationService conversations) {
         this.stt = stt;
-        this.askService = askService;
+        this.conversations = conversations;
     }
 
-    public AskResponse ask(String tenantId, byte[] audio, String filename, String contentType,
+    public AskResponse ask(String tenantId, String actor, byte[] audio, String filename, String contentType,
                            String language, int topK, boolean freeStyle,
                            List<LlmPort.ChatMessage> history) {
         if (audio == null || audio.length == 0) {
@@ -45,7 +45,7 @@ public class VoiceAskService {
             throw new MemoryException("STT_EMPTY_TRANSCRIPT",
                     "Не удалось распознать речь. Повторите запись или введите вопрос текстом.");
         }
-        AskResponse response = askService.ask(tenantId, question, topK, freeStyle, history);
+        AskResponse response = conversations.ask(tenantId, actor, question, topK, freeStyle, history);
         Map<String, Object> diagnostics = new LinkedHashMap<>(response.diagnostics());
         diagnostics.put("input", "voice");
         diagnostics.put("stt", transcription.provider());

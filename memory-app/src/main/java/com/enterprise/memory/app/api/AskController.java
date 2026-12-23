@@ -1,9 +1,10 @@
 package com.enterprise.memory.app.api;
 
+import com.enterprise.memory.app.api.dto.AskHistoryResponse;
 import com.enterprise.memory.app.api.dto.AskRequest;
 import com.enterprise.memory.app.api.dto.AskResponse;
 import com.enterprise.memory.app.security.TenantContext;
-import com.enterprise.memory.app.service.AskService;
+import com.enterprise.memory.app.service.AskConversationService;
 import com.enterprise.memory.app.service.VoiceAskService;
 import com.enterprise.memory.app.support.AuditService;
 import com.enterprise.memory.domain.error.MemoryException;
@@ -12,6 +13,9 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,21 +35,39 @@ public class AskController {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final AskService askService;
+    private final AskConversationService conversations;
     private final VoiceAskService voiceAskService;
     private final AuditService audit;
 
-    public AskController(AskService askService, VoiceAskService voiceAskService, AuditService audit) {
-        this.askService = askService;
+    public AskController(AskConversationService conversations, VoiceAskService voiceAskService, AuditService audit) {
+        this.conversations = conversations;
         this.voiceAskService = voiceAskService;
         this.audit = audit;
     }
 
     @PostMapping
     public AskResponse ask(@Valid @RequestBody AskRequest request) {
-        return askService.ask(TenantContext.tenantId(), request.question(),
+        return conversations.ask(TenantContext.tenantId(), TenantContext.actor(), request.question(),
                 request.topK() == null ? 8 : request.topK(), request.freeStyleEnabled(),
                 toChatHistory(request.history()));
+    }
+
+    /**
+     * Сохранённый контекст выбранного режима: {@code memory} — поиск по памяти,
+     * {@code free} — свободный стиль. Ленты режимов независимы.
+     */
+    @GetMapping("/history")
+    public AskHistoryResponse history(@RequestParam(value = "mode", required = false) String mode) {
+        return conversations.history(TenantContext.tenantId(), TenantContext.actor(),
+                AskConversationService.normalizeMode(mode));
+    }
+
+    /** Сбросить контекст только выбранного режима («Новый диалог»). */
+    @DeleteMapping("/history")
+    public ResponseEntity<Void> clearHistory(@RequestParam(value = "mode", required = false) String mode) {
+        conversations.clear(TenantContext.tenantId(), TenantContext.actor(),
+                AskConversationService.normalizeMode(mode));
+        return ResponseEntity.noContent().build();
     }
 
     /**
@@ -65,14 +87,17 @@ public class AskController {
             throw new MemoryException("INGESTION_ERROR", "Не удалось прочитать аудиофайл", e);
         }
         String tenantId = TenantContext.tenantId();
-        AskResponse response = voiceAskService.ask(tenantId, audio,
+        String actor = TenantContext.actor();
+        AskResponse response = voiceAskService.ask(tenantId, actor, audio,
                 file == null ? null : file.getOriginalFilename(),
                 file == null ? null : file.getContentType(),
                 language, topK == null ? 8 : topK, Boolean.TRUE.equals(freeStyle),
                 toChatHistory(parseHistory(history)));
-        audit.record("ASK_VOICE", "ask", null, "SUCCESS", Map.of(
-                "stt", String.valueOf(response.diagnostics().getOrDefault("stt", "")),
-                "historyMessages", String.valueOf(response.diagnostics().getOrDefault("historyMessages", 0))));
+        Map<String, Object> auditDetails = new LinkedHashMap<>();
+        auditDetails.put("stt", String.valueOf(response.diagnostics().getOrDefault("stt", "")));
+        auditDetails.put("historyMessages", String.valueOf(response.diagnostics().getOrDefault("historyMessages", 0)));
+        auditDetails.put("contextMode", String.valueOf(response.diagnostics().getOrDefault("contextMode", "")));
+        audit.record("ASK_VOICE", "ask", null, "SUCCESS", auditDetails);
         return response;
     }
 

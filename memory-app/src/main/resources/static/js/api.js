@@ -152,6 +152,12 @@ export const api = {
     ask: (question, topK = 8, freeStyle = false, history = []) =>
         request('/api/v1/ask', { method: 'POST', body: { question, topK, freeStyle, history } }),
 
+    askHistory: (mode = 'memory') =>
+        request('/api/v1/ask/history?mode=' + encodeURIComponent(mode)),
+
+    clearAskHistory: (mode = 'memory') =>
+        request('/api/v1/ask/history?mode=' + encodeURIComponent(mode), { method: 'DELETE' }),
+
     askVoice: (file, topK = 8, freeStyle = false, history = []) => {
         const fd = new FormData();
         fd.append('file', file, file.name || 'question.webm');

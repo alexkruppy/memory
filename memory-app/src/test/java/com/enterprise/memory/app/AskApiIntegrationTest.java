@@ -1,5 +1,6 @@
 package com.enterprise.memory.app;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,9 +12,10 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.nio.charset.StandardCharsets;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-
 import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -27,6 +29,16 @@ class AskApiIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @BeforeEach
+    void clearConversationContexts() throws Exception {
+        for (String mode : new String[]{"free", "memory"}) {
+            mockMvc.perform(delete("/api/v1/ask/history")
+                            .header("X-API-Key", KEY)
+                            .param("mode", mode))
+                    .andExpect(status().isNoContent());
+        }
+    }
 
     @Test
     @DisplayName("Приветствие автоматически получает свободный ответ без цитат")
@@ -58,7 +70,105 @@ class AskApiIntegrationTest {
                 .andExpect(jsonPath("$.answer").value(containsString("Я готов помочь")))
                 .andExpect(jsonPath("$.citations").isEmpty())
                 .andExpect(jsonPath("$.diagnostics.mode").value("free"))
-                .andExpect(jsonPath("$.diagnostics.freeStyleReason").value("requested"));
+                .andExpect(jsonPath("$.diagnostics.freeStyleReason").value("requested"))
+                .andExpect(jsonPath("$.diagnostics.contextMode").value("free"));
+    }
+
+    @Test
+    @DisplayName("Контексты свободного стиля и поиска по памяти сохраняются отдельно")
+    void freeAndMemoryContextsArePersistedSeparately() throws Exception {
+        mockMvc.perform(post("/api/v1/ask")
+                        .header("X-API-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"Меня зовут Алексей","topK":8,"freeStyle":true}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diagnostics.contextMode").value("free"))
+                .andExpect(jsonPath("$.diagnostics.historySaved").value(true))
+                .andExpect(jsonPath("$.diagnostics.historyMessages").value(0));
+
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "free"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mode").value("free"))
+                .andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.messages[0].role").value("user"))
+                .andExpect(jsonPath("$.messages[0].content").value("Меня зовут Алексей"));
+
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "memory"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages").isEmpty());
+
+        mockMvc.perform(post("/api/v1/ask")
+                        .header("X-API-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"Как меня зовут?","topK":8,"freeStyle":true}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diagnostics.contextMode").value("free"))
+                .andExpect(jsonPath("$.diagnostics.historyMessages").value(2));
+
+        mockMvc.perform(post("/api/v1/ask")
+                        .header("X-API-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"Какие условия оплаты?","topK":8,"freeStyle":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diagnostics.contextMode").value("memory"))
+                .andExpect(jsonPath("$.diagnostics.historyMessages").value(0));
+
+        mockMvc.perform(post("/api/v1/ask")
+                        .header("X-API-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"А какие сроки?","topK":8,"freeStyle":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diagnostics.contextMode").value("memory"))
+                .andExpect(jsonPath("$.diagnostics.historyMessages").value(2));
+
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "free"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(4));
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "memory"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(4));
+
+        mockMvc.perform(delete("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "free"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "free"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages").isEmpty());
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "memory"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(4));
+    }
+
+    @Test
+    @DisplayName("Неизвестный режим контекста отклоняется")
+    void unknownHistoryModeIsRejected() throws Exception {
+        mockMvc.perform(get("/api/v1/ask/history")
+                        .header("X-API-Key", KEY)
+                        .param("mode", "unknown"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test
