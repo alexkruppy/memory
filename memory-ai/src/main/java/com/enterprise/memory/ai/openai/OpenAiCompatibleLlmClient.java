@@ -82,7 +82,7 @@ public class OpenAiCompatibleLlmClient implements LlmPort, AutoCloseable {
         this.reasoningEffort = reasoningEffort == null ? "" : reasoningEffort.trim();
         this.temperature = temperature;
         this.maxTokens = maxTokens > 0 ? maxTokens : 8192;
-        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(15) : requestTimeout;
+        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(40) : requestTimeout;
         this.gzipRequest = gzipRequest;
         this.maxAttempts = Math.max(1, maxAttempts);
         this.http = HttpClient.newBuilder()
@@ -218,6 +218,7 @@ public class OpenAiCompatibleLlmClient implements LlmPort, AutoCloseable {
     }
 
     private SentResponse send(HttpRequest request, String operation) {
+        long attemptStartNanos = System.nanoTime();
         HttpResponse<InputStream> response;
         try {
             response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
@@ -232,8 +233,21 @@ public class OpenAiCompatibleLlmClient implements LlmPort, AutoCloseable {
         }
 
         InputStream stream = response.body();
-        AtomicBoolean timedOut = new AtomicBoolean(false);
         long timeoutMillis = Math.max(1_000L, requestTimeout.toMillis());
+        long elapsedMillis = (System.nanoTime() - attemptStartNanos) / 1_000_000L;
+        long remainingMillis = timeoutMillis - elapsedMillis;
+        if (remainingMillis <= 0) {
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+                // Поток уже закрыт.
+            }
+            throw new MemoryException("OPENAI_COMPATIBLE_" + operation.toUpperCase() + "_TIMEOUT",
+                    "Таймаут ответа OpenAI-совместимого API (" + operation + ")", null, true);
+        }
+        AtomicBoolean timedOut = new AtomicBoolean(false);
+        // Watchdog добивает оставшееся время попытки, а не добавляет второй полный таймаут
+        // поверх ожидания заголовков: общий лимит попытки остаётся requestTimeout.
         ScheduledFuture<?> timeoutTask = watchdog.schedule(() -> {
             timedOut.set(true);
             try {
@@ -241,7 +255,7 @@ public class OpenAiCompatibleLlmClient implements LlmPort, AutoCloseable {
             } catch (IOException ignored) {
                 // Соединение уже закрыто.
             }
-        }, timeoutMillis, TimeUnit.MILLISECONDS);
+        }, remainingMillis, TimeUnit.MILLISECONDS);
 
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];

@@ -196,7 +196,14 @@ export async function mountAsk(root) {
         btn.disabled = true;
         stopSpeaking();
         lastAnswer = '';
-        btn.innerHTML = '<span class="spinner sm"></span> Думаем…';
+        const startedAt = Date.now();
+        let elapsedTimer = null;
+        const showElapsed = () => {
+            const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+            btn.innerHTML = `<span class="spinner sm"></span> Думаем… ${seconds} с`;
+        };
+        showElapsed();
+        elapsedTimer = setInterval(showElapsed, 1000);
         out.innerHTML = spinner(freeStyle ? 'Готовим свободный ответ…' : 'Ищем по памяти и готовим ответ…');
         try {
             const res = await api.ask(question, Number(topk.value) || 8, freeStyle);
@@ -213,6 +220,7 @@ export async function mountAsk(root) {
         } catch (e) {
             out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
         } finally {
+            clearInterval(elapsedTimer);
             btn.disabled = false;
             btn.textContent = idleLabel();
         }

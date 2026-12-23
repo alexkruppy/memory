@@ -201,10 +201,23 @@ function bindPanel(panel, tab, result) {
     };
 
     const submit = async (button, request) => {
-        result.innerHTML = '';
         const original = button.textContent;
+        const startedAt = Date.now();
+        let elapsedTimer = null;
+        result.innerHTML = `<div class="notice">
+            Материал принят. Извлекаем знания — обычно это занимает 10–40 секунд.
+            Не отправляйте форму повторно: это создаст дубликат материала.
+            <div class="small" style="margin-top:6px">Прошло: <span class="mono elapsed">0 с</span></div>
+        </div>`;
         button.disabled = true;
-        button.innerHTML = '<span class="spinner sm"></span> Обработка…';
+        const showElapsed = () => {
+            const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+            button.innerHTML = `<span class="spinner sm"></span> Обработка… ${seconds} с`;
+            const elapsed = result.querySelector('.elapsed');
+            if (elapsed) elapsed.textContent = seconds + ' с';
+        };
+        showElapsed();
+        elapsedTimer = setInterval(showElapsed, 1000);
         try {
             const res = await request();
             renderResult(result, res);
@@ -213,6 +226,7 @@ function bindPanel(panel, tab, result) {
             renderError(result, ex);
             toast(ex.message, 'err');
         } finally {
+            clearInterval(elapsedTimer);
             button.disabled = false;
             button.textContent = original;
         }

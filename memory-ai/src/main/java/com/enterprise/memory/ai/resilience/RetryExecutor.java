@@ -38,10 +38,16 @@ public class RetryExecutor implements AutoCloseable {
     public <T> T execute(String operation, Callable<T> action, Predicate<Throwable> retryable) {
         RuntimeException last = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            Future<T> future = null;
             try {
-                Future<T> future = executor.submit(action);
+                future = executor.submit(action);
                 return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
+                // Важно прервать зависшую попытку, иначе виртуальный поток продолжает
+                // держать HTTP-соединение к LLM и следующие запросы встают в очередь.
+                if (future != null) {
+                    future.cancel(true);
+                }
                 last = new AiInvocationException(
                         "Таймаут операции '" + operation + "' (попытка " + attempt + ", лимит " + timeout + ")", e, true);
             } catch (ExecutionException e) {
@@ -51,13 +57,17 @@ public class RetryExecutor implements AutoCloseable {
                         : new AiInvocationException(
                                 "Ошибка операции '" + operation + "': " + cause.getMessage(), cause, true);
             } catch (InterruptedException e) {
+                if (future != null) {
+                    future.cancel(true);
+                }
                 Thread.currentThread().interrupt();
                 throw new AiInvocationException("Операция '" + operation + "' прервана", e, false);
             }
-            if (attempt < maxAttempts && retryable.test(last)) {
-                sleep(backoff(attempt));
-            } else if (!retryable.test(last)) {
+            if (!retryable.test(last)) {
                 throw last;
+            }
+            if (attempt < maxAttempts) {
+                sleep(backoff(attempt));
             }
         }
         throw last == null

@@ -84,8 +84,10 @@ services:
       # на зависающий edge/IPv6 при отправке gzip-запроса с большим контекстом.
       OPENAI_GZIP_REQUEST: ${OPENAI_GZIP_REQUEST:-true}
       OPENAI_CONNECT_TIMEOUT_MS: ${OPENAI_CONNECT_TIMEOUT_MS:-10000}
-      OPENAI_REQUEST_TIMEOUT_MS: ${OPENAI_REQUEST_TIMEOUT_MS:-15000}
-      OPENAI_MAX_ATTEMPTS: ${OPENAI_MAX_ATTEMPTS:-3}
+      # Одна попытка на уровне HTTP-клиента: повторы делает RetryExecutor
+      # (иначе таймауты перемножаются и запросы копятся в OpenScale).
+      OPENAI_REQUEST_TIMEOUT_MS: ${OPENAI_REQUEST_TIMEOUT_MS:-40000}
+      OPENAI_MAX_ATTEMPTS: ${OPENAI_MAX_ATTEMPTS:-1}
       # GigaChat (Sber): MEMORY_AI_PROVIDER=gigachat включает реальную LLM.
       MEMORY_AI_PROVIDER: ${MEMORY_AI_PROVIDER:-deterministic}
       GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
