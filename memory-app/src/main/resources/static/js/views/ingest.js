@@ -303,9 +303,27 @@ function bindPanel(panel, tab, result) {
             recBtn.textContent = '🎙️ Микрофон недоступен';
             hint.textContent = 'Запись с микрофона недоступна в этом окружении';
             micNote.style.display = 'block';
-            micNote.innerHTML = '<strong>Микрофон недоступен.</strong> Браузер разрешает запись только по '
-                + '<strong>HTTPS</strong> или на <strong>localhost</strong>. Загрузите готовый аудиофайл '
-                + '(WAV, MP3, M4A, OGG, WEBM) в поле ниже — он будет распознан и обработан так же.';
+            const secureUrl = `https://${location.hostname}/#/ingest`;
+            if (!window.isSecureContext) {
+                micNote.innerHTML = `<strong>Микрофон недоступен:</strong> страница открыта по незащищённому
+                    <strong>HTTP</strong> (${esc(location.origin)}). Браузер разрешает запись только по
+                    <strong>HTTPS</strong> или на <strong>localhost</strong>.
+                    <div style="margin-top:10px">
+                        <a class="btn soft sm" href="${esc(secureUrl)}">Открыть по HTTPS</a>
+                    </div>
+                    <div class="small" style="margin-top:8px;color:#a9c8e2">
+                        Примите сертификат Caddy или установите <span class="mono">deploy/caddy-root.crt</span>
+                        в доверенные корневые центры, затем разрешите микрофон в настройках сайта.
+                    </div>
+                    <div style="margin-top:8px">Можно загрузить готовый аудиофайл
+                        (WAV, MP3, M4A, OGG, WEBM) в поле ниже — он будет распознан и обработан так же.</div>`;
+            } else {
+                micNote.innerHTML = `<strong>Микрофон недоступен.</strong> Браузер не предоставил
+                    <strong>MediaRecorder</strong> или доступ к <strong>mediaDevices</strong>. Проверьте, что
+                    сертификат HTTPS доверенный, и откройте приложение в актуальном Chrome, Edge или Firefox.
+                    Можно загрузить готовый аудиофайл (WAV, MP3, M4A, OGG, WEBM) в поле ниже — он будет
+                    распознан и обработан так же.`;
+            }
         }
 
         const resetTimer = () => { seconds = 0; time.textContent = '00:00'; };
