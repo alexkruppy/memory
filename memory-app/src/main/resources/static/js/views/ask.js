@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, badge, emptyState, spinner, toast, truncate } from '../ui.js';
+import { esc, badge, emptyState, spinner, toast, truncate, bindFormEnter } from '../ui.js';
 
 const TYPE_LABELS = { ENTITY: 'Сущность', FACT: 'Факт', RELATION: 'Связь', CONTENT: 'Материал' };
 const VOICE_KEY = 'memory.voice.auto';
@@ -15,32 +15,36 @@ export async function mountAsk(root) {
                 <div class="spacer"></div>
                 <span class="badge brand">ответы с цитатами</span>
             </div>
-            <div class="field">
-                <label for="a-q">Что вы хотите узнать?</label>
-                <textarea class="textarea" id="a-q" style="min-height:92px"
-                    placeholder="Например: какие условия оплаты согласованы с ООО «Ромашка» и в каких документах это указано?"></textarea>
-            </div>
-            <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
-                <div class="field" style="margin:0;max-width:170px">
-                    <label for="a-topk">Фрагментов (topK)</label>
-                    <input class="input" id="a-topk" type="number" min="1" max="20" value="8"/>
+            <form id="a-form">
+                <div class="field">
+                    <label for="a-q">Что вы хотите узнать?</label>
+                    <textarea class="textarea" id="a-q" style="min-height:92px"
+                        placeholder="Например: какие условия оплаты согласованы с ООО «Ромашка» и в каких документах это указано?"></textarea>
+                    <div class="small muted" style="margin-top:5px">Enter — отправить, Shift+Enter — новая строка.</div>
                 </div>
-                <div class="voice-row">
-                    <label class="check" for="a-voice">
-                        <input type="checkbox" id="a-voice"/>
-                        <span class="voice-ico" aria-hidden="true">🔊</span>
-                        <span>Озвучивать ответ</span>
-                    </label>
-                    <span class="voice-note" id="a-voice-note"></span>
+                <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
+                    <div class="field" style="margin:0;max-width:170px">
+                        <label for="a-topk">Фрагментов (topK)</label>
+                        <input class="input" id="a-topk" type="number" min="1" max="20" value="8"/>
+                    </div>
+                    <div class="voice-row">
+                        <label class="check" for="a-voice">
+                            <input type="checkbox" id="a-voice"/>
+                            <span class="voice-ico" aria-hidden="true">🔊</span>
+                            <span>Озвучивать ответ</span>
+                        </label>
+                        <span class="voice-note" id="a-voice-note"></span>
+                    </div>
+                    <div class="spacer"></div>
+                    <button class="btn" id="a-go" type="submit">Спросить память</button>
                 </div>
-                <div class="spacer"></div>
-                <button class="btn" id="a-go">Спросить память</button>
-            </div>
+            </form>
             <div class="small muted mt">Гибридный поиск (вектор + полнотекст + граф) находит фрагменты, а модель формирует ответ и ссылается на источники.
                 Голосовые ответы синтезируются прямо в браузере через Web Speech API.</div>
         </div>
         <div id="a-out" class="mt"></div>`;
 
+    const form = root.querySelector('#a-form');
     const q = root.querySelector('#a-q');
     const topk = root.querySelector('#a-topk');
     const out = root.querySelector('#a-out');
@@ -167,6 +171,7 @@ export async function mountAsk(root) {
     });
 
     async function run() {
+        if (btn.disabled) return;
         const question = q.value.trim();
         if (!question) {
             toast('Введите вопрос', 'err');
@@ -197,10 +202,11 @@ export async function mountAsk(root) {
         }
     }
 
-    btn.addEventListener('click', run);
-    q.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run();
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        run();
     });
+    bindFormEnter(form);
 
     const initialQuestion = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
     if (initialQuestion) {

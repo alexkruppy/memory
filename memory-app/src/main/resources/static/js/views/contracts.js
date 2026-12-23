@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, badge, emptyState, spinner, toast, fmtDateTime, truncate, downloadBlob } from '../ui.js';
+import { esc, badge, emptyState, spinner, toast, fmtDateTime, truncate, downloadBlob, bindFormEnter } from '../ui.js';
 
 // Форматы выгрузки черновика (порядок = порядок в выпадающем списке).
 const EXPORT_FORMATS = [
@@ -34,27 +34,30 @@ export async function mountContracts(root) {
         <div class="grid cols-2" style="align-items:start">
             <div class="card">
                 <div class="card-head"><h3>Новый черновик</h3></div>
-                <div class="field">
-                    <label>Тип договора *</label>
-                    <input class="input" id="c-type" placeholder="напр. поставка, подряд, аренда"/>
-                </div>
-                <div class="field">
-                    <label>Контрагент</label>
-                    <input class="input" id="c-counter" placeholder="напр. ООО «Ромашка»"/>
-                </div>
-                <div class="field">
-                    <label>Заголовок</label>
-                    <input class="input" id="c-title" placeholder="необязательно"/>
-                </div>
-                <div class="field">
-                    <label>Пожелания</label>
-                    <textarea class="textarea" id="c-instr" style="min-height:100px" placeholder="ключевые условия, сроки, суммы, обязательные разделы"></textarea>
-                </div>
-                <div class="field">
-                    <label>Сколько источников использовать (topK)</label>
-                    <input class="input" id="c-topk" type="number" min="1" max="50" value="10"/>
-                </div>
-                <button class="btn block" id="c-go">Собрать черновик</button>
+                <form id="c-form" autocomplete="off">
+                    <div class="field">
+                        <label>Тип договора *</label>
+                        <input class="input" id="c-type" placeholder="напр. поставка, подряд, аренда"/>
+                    </div>
+                    <div class="field">
+                        <label>Контрагент</label>
+                        <input class="input" id="c-counter" placeholder="напр. ООО «Ромашка»"/>
+                    </div>
+                    <div class="field">
+                        <label>Заголовок</label>
+                        <input class="input" id="c-title" placeholder="необязательно"/>
+                    </div>
+                    <div class="field">
+                        <label>Пожелания</label>
+                        <textarea class="textarea" id="c-instr" style="min-height:100px" placeholder="ключевые условия, сроки, суммы, обязательные разделы"></textarea>
+                        <div class="small muted" style="margin-top:5px">Enter — собрать черновик, Shift+Enter — новая строка.</div>
+                    </div>
+                    <div class="field">
+                        <label>Сколько источников использовать (topK)</label>
+                        <input class="input" id="c-topk" type="number" min="1" max="50" value="10"/>
+                    </div>
+                    <button class="btn block" id="c-go" type="submit">Собрать черновик</button>
+                </form>
                 <div id="c-result" class="mt"></div>
             </div>
             <div class="card flush">
@@ -109,7 +112,9 @@ export async function mountContracts(root) {
 
     root.querySelector('#c-refresh').addEventListener('click', loadList);
 
-    root.querySelector('#c-go').addEventListener('click', async () => {
+    const form = root.querySelector('#c-form');
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
         const type = root.querySelector('#c-type').value.trim();
         if (!type) { toast('Укажите тип договора', 'err'); return; }
         const btn = root.querySelector('#c-go');
@@ -136,6 +141,7 @@ export async function mountContracts(root) {
             btn.textContent = orig;
         }
     });
+    bindFormEnter(form);
 
     await loadList();
 }
@@ -147,7 +153,7 @@ function renderDraft(box, draft) {
                 <div class="spacer"></div>
                 <div style="display:flex;gap:6px;align-items:center">
                     <select class="select" id="d-format" style="width:auto">${exportOptions()}</select>
-                    <button class="btn sm" id="d-download">Скачать</button>
+                    <button class="btn sm" id="d-download" type="button">Скачать</button>
                 </div>
                 ${badge(draft.status || 'DRAFT', 'ok')}</div>
             ${draft.parties && draft.parties.length ? `<p class="small muted">Стороны: ${esc(draft.parties.join(', '))}</p>` : ''}

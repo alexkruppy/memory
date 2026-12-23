@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, badge, toast, el, fmtDateTime } from '../ui.js';
+import { esc, badge, toast, el, fmtDateTime, bindFormEnter } from '../ui.js';
 
 const STEP_LABELS = {
     INGEST: 'Приём', INTERPRET: 'Извлечение', PERSIST: 'Сохранение',
@@ -78,6 +78,7 @@ function contractBlock(prefix) {
         <div class="field mt-sm" style="margin:12px 0 0">
             <label>Пожелания к договору</label>
             <textarea class="textarea" id="${prefix}-instr" style="min-height:70px" placeholder="ключевые условия, сроки, суммы"></textarea>
+            <div class="small muted" style="margin-top:4px">Enter — отправить форму, Shift+Enter — новая строка.</div>
         </div>
     </div>`;
 }
@@ -98,67 +99,76 @@ function metaBlock(prefix, withSourceId = true) {
 
 function textPanel() {
     return `
-        ${metaBlock('t')}
-        <div class="field mt">
-            <label>Текст</label>
-            <textarea class="textarea" id="t-text" placeholder="Вставьте заметку, письмо, выдержку из договора…"></textarea>
-        </div>
-        ${contractBlock('t')}
-        <button class="btn" id="t-submit">Обработать текст</button>`;
+        <form id="t-form" autocomplete="off">
+            ${metaBlock('t')}
+            <div class="field mt">
+                <label>Текст</label>
+                <textarea class="textarea" id="t-text" placeholder="Вставьте заметку, письмо, выдержку из договора…"></textarea>
+                <div class="small muted" style="margin-top:5px">Enter — обработать текст, Shift+Enter — новая строка.</div>
+            </div>
+            ${contractBlock('t')}
+            <button class="btn" id="t-submit" type="submit">Обработать текст</button>
+        </form>`;
 }
 
 function documentPanel() {
     return `
-        <div class="drop" id="d-drop">
-            <div class="big">📎</div>
-            <div><strong>Перетащите документ</strong> или нажмите для выбора</div>
-            <div class="small">PDF, DOCX, ODT, RTF, TXT, MD, CSV</div>
-            <div class="fname" id="d-fname"></div>
-        </div>
-        <input type="file" id="d-file" hidden accept=".pdf,.doc,.docx,.odt,.rtf,.txt,.md,.csv,.xml,.json,.html"/>
-        ${metaBlock('d')}
-        ${contractBlock('d')}
-        <button class="btn" id="d-submit">Загрузить документ</button>`;
+        <form id="d-form" autocomplete="off">
+            <div class="drop" id="d-drop">
+                <div class="big">📎</div>
+                <div><strong>Перетащите документ</strong> или нажмите для выбора</div>
+                <div class="small">PDF, DOCX, ODT, RTF, TXT, MD, CSV</div>
+                <div class="fname" id="d-fname"></div>
+            </div>
+            <input type="file" id="d-file" hidden accept=".pdf,.doc,.docx,.odt,.rtf,.txt,.md,.csv,.xml,.json,.html"/>
+            ${metaBlock('d')}
+            ${contractBlock('d')}
+            <button class="btn" id="d-submit" type="submit">Загрузить документ</button>
+        </form>`;
 }
 
 function voicePanel() {
     return `
-        <div class="card" style="background:var(--panel-2)">
-            <div class="rec">
-                <button class="btn" id="v-rec">🎙️ Начать запись</button>
-                <span class="rec-dot" id="v-dot" style="visibility:hidden"></span>
-                <span class="muted mono" id="v-time">00:00</span>
-                <div class="spacer" style="flex:1"></div>
-                <span class="small muted" id="v-hint">Запишите голосовое сообщение прямо в браузере</span>
+        <form id="v-form" autocomplete="off">
+            <div class="card" style="background:var(--panel-2)">
+                <div class="rec">
+                    <button class="btn" id="v-rec" type="button">🎙️ Начать запись</button>
+                    <span class="rec-dot" id="v-dot" style="visibility:hidden"></span>
+                    <span class="muted mono" id="v-time">00:00</span>
+                    <div class="spacer" style="flex:1"></div>
+                    <span class="small muted" id="v-hint">Запишите голосовое сообщение прямо в браузере</span>
+                </div>
+                <div id="v-mic-note" class="notice" style="display:none;margin-top:10px"></div>
+                <audio id="v-audio" controls hidden></audio>
             </div>
-            <div id="v-mic-note" class="notice" style="display:none;margin-top:10px"></div>
-            <audio id="v-audio" controls hidden></audio>
-        </div>
-        <div class="mt">
-            <div class="field">
-                <label>…или загрузите аудиофайл</label>
-                <input type="file" id="v-file" accept="audio/*,.webm,.wav,.mp3,.ogg,.m4a"/>
-                <div class="small muted" id="v-fname"></div>
+            <div class="mt">
+                <div class="field">
+                    <label>…или загрузите аудиофайл</label>
+                    <input type="file" id="v-file" accept="audio/*,.webm,.wav,.mp3,.ogg,.m4a"/>
+                    <div class="small muted" id="v-fname"></div>
+                </div>
             </div>
-        </div>
-        ${metaBlock('v', false)}
-        ${contractBlock('v')}
-        <button class="btn" id="v-submit" disabled>Распознать и обработать</button>`;
+            ${metaBlock('v', false)}
+            ${contractBlock('v')}
+            <button class="btn" id="v-submit" type="submit" disabled>Распознать и обработать</button>
+        </form>`;
 }
 
 function videoPanel() {
     return `
-        <div class="drop" id="vid-drop">
-            <div class="big">🎬</div>
-            <div><strong>Перетащите видео</strong> или нажмите для выбора</div>
-            <div class="small">Аудиодорожка будет извлечена (ffmpeg) и распознана</div>
-            <div class="fname" id="vid-fname"></div>
-        </div>
-        <input type="file" id="vid-file" hidden accept="video/*"/>
-        <video class="preview" id="vid-preview" controls hidden></video>
-        ${metaBlock('vid', false)}
-        ${contractBlock('vid')}
-        <button class="btn" id="vid-submit" disabled>Извлечь аудио и обработать</button>`;
+        <form id="vid-form" autocomplete="off">
+            <div class="drop" id="vid-drop">
+                <div class="big">🎬</div>
+                <div><strong>Перетащите видео</strong> или нажмите для выбора</div>
+                <div class="small">Аудиодорожка будет извлечена (ffmpeg) и распознана</div>
+                <div class="fname" id="vid-fname"></div>
+            </div>
+            <input type="file" id="vid-file" hidden accept="video/*"/>
+            <video class="preview" id="vid-preview" controls hidden></video>
+            ${metaBlock('vid', false)}
+            ${contractBlock('vid')}
+            <button class="btn" id="vid-submit" type="submit" disabled>Извлечь аудио и обработать</button>
+        </form>`;
 }
 
 // ---------- Логика панелей ----------
@@ -208,13 +218,24 @@ function bindPanel(panel, tab, result) {
         }
     };
 
+    const attachSubmit = (form, button, handler) => {
+        if (!form) return;
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            if (button && button.disabled) return;
+            handler();
+        });
+        bindFormEnter(form);
+    };
+
     if (tab === 'text') {
-        panel.querySelector('#t-submit').addEventListener('click', () => {
+        const submitBtn = panel.querySelector('#t-submit');
+        attachSubmit(panel.querySelector('#t-form'), submitBtn, () => {
             const text = val('t-text');
             if (!text) { toast('Введите текст', 'err'); return; }
             const contract = contractJson();
             if (contract === false) return;
-            submit(panel.querySelector('#t-submit'), () => api.ingestText({
+            submit(submitBtn, () => api.ingestText({
                 sourceId: val('t-source') || undefined,
                 title: val('t-title') || undefined,
                 text,
@@ -241,7 +262,8 @@ function bindPanel(panel, tab, result) {
         function showName() {
             fname.textContent = input.files[0] ? input.files[0].name + ' · ' + humanSize(input.files[0].size) : '';
         }
-        panel.querySelector('#d-submit').addEventListener('click', () => {
+        const submitBtn = panel.querySelector('#d-submit');
+        attachSubmit(panel.querySelector('#d-form'), submitBtn, () => {
             if (!input.files[0]) { toast('Выберите файл', 'err'); return; }
             const contract = contractJson();
             if (contract === false) return;
@@ -252,7 +274,7 @@ function bindPanel(panel, tab, result) {
             fd.append('language', 'ru');
             fd.append('buildContract', String(!!contract));
             if (contract) fd.append('contract', JSON.stringify(contract));
-            submit(panel.querySelector('#d-submit'), () => api.upload('/api/v1/ingest/document', fd));
+            submit(submitBtn, () => api.upload('/api/v1/ingest/document', fd));
         });
     }
 
@@ -347,7 +369,7 @@ function bindPanel(panel, tab, result) {
             refreshSubmit();
         });
 
-        submitBtn.addEventListener('click', () => {
+        attachSubmit(panel.querySelector('#v-form'), submitBtn, () => {
             let file = fileInput.files[0];
             if (!file && blob) {
                 file = new File([blob], 'voice.webm', { type: blob.type });
@@ -400,7 +422,7 @@ function bindPanel(panel, tab, result) {
             fname.textContent = input.files[0] ? input.files[0].name + ' · ' + humanSize(input.files[0].size) : '';
             refresh();
         }
-        submitBtn.addEventListener('click', () => {
+        attachSubmit(panel.querySelector('#vid-form'), submitBtn, () => {
             if (!input.files[0]) { toast('Выберите видеофайл', 'err'); return; }
             const contract = contractJson();
             if (contract === false) return;

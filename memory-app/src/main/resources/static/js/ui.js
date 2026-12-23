@@ -134,6 +134,40 @@ export function qs(params) {
     return p.toString();
 }
 
+// Отправляет форму по Enter из любого поля ввода. В textarea Enter тоже отправляет,
+// а Shift+Enter оставляет перенос строки (Ctrl/Cmd+Enter работает всегда).
+export function bindFormEnter(form, { submitOnTextarea = true } = {}) {
+    if (!form) return;
+    form.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return;
+        const target = e.target;
+        if (!(target instanceof HTMLElement)) return;
+        const tag = target.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+        if (tag === 'INPUT' && ['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'range', 'color'].includes(target.type)) return;
+
+        const wantsSubmit = tag === 'INPUT'
+            ? true
+            : Boolean(e.ctrlKey || e.metaKey) || (submitOnTextarea && !e.shiftKey);
+        if (!wantsSubmit) return;
+
+        const buttons = Array.from(form.querySelectorAll('button[type="submit"], button:not([type])'))
+            .filter((b) => !b.disabled);
+        if (form.querySelector('button[type="submit"]') && !buttons.length) return;
+
+        e.preventDefault();
+        const submitter = buttons[0] || null;
+        if (typeof form.requestSubmit === 'function') {
+            if (submitter) form.requestSubmit(submitter);
+            else form.requestSubmit();
+        } else if (submitter) {
+            submitter.click();
+        } else {
+            form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        }
+    });
+}
+
 // Инициирует скачивание blob-файла в браузере.
 export function downloadBlob(blob, filename, fallback = 'document') {
     const url = URL.createObjectURL(blob);

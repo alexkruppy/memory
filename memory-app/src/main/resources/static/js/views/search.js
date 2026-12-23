@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, badge, scoreBars, emptyState, spinner, toast, truncate } from '../ui.js';
+import { esc, badge, scoreBars, emptyState, spinner, toast, truncate, bindFormEnter } from '../ui.js';
 
 const TYPE_LABELS = {
     ENTITY: 'Сущность', FACT: 'Факт', RELATION: 'Связь', CONTENT: 'Материал', CHUNK: 'Фрагмент'
@@ -10,22 +10,25 @@ export async function mountSearch(root, { params } = {}) {
 
     root.innerHTML = `
         <div class="card">
-            <div class="row">
-                <input class="input grow" id="q" placeholder="Что найти в памяти? Например: «условия поставки оборудования»" value="${esc(initial)}"/>
-                <select class="select" id="types" style="max-width:180px">
-                    <option value="">Все типы</option>
-                    <option value="CONTENT">Материалы</option>
-                    <option value="ENTITY">Сущности</option>
-                    <option value="FACT">Факты</option>
-                    <option value="RELATION">Связи</option>
-                </select>
-                <input class="input" id="topk" type="number" min="1" max="50" value="10" style="max-width:90px" title="Сколько результатов"/>
-                <button class="btn" id="go">Найти</button>
-            </div>
+            <form id="search-form">
+                <div class="row">
+                    <input class="input grow" id="q" placeholder="Что найти в памяти? Например: «условия поставки оборудования»" value="${esc(initial)}"/>
+                    <select class="select" id="types" style="max-width:180px">
+                        <option value="">Все типы</option>
+                        <option value="CONTENT">Материалы</option>
+                        <option value="ENTITY">Сущности</option>
+                        <option value="FACT">Факты</option>
+                        <option value="RELATION">Связи</option>
+                    </select>
+                    <input class="input" id="topk" type="number" min="1" max="50" value="10" style="max-width:90px" title="Сколько результатов"/>
+                    <button class="btn" id="go" type="submit">Найти</button>
+                </div>
+            </form>
             <div class="small muted mt">Гибридный поиск объединяет векторное сходство, полнотекстовый поиск и обход графа (RRF).</div>
         </div>
         <div id="out" class="mt"></div>`;
 
+    const form = root.querySelector('#search-form');
     const q = root.querySelector('#q');
     const types = root.querySelector('#types');
     const topk = root.querySelector('#topk');
@@ -43,8 +46,11 @@ export async function mountSearch(root, { params } = {}) {
         }
     }
 
-    root.querySelector('#go').addEventListener('click', run);
-    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        run();
+    });
+    bindFormEnter(form);
 
     if (initial) run();
     else out.innerHTML = emptyState('🔎', 'Введите запрос', 'Поиск идёт по сущностям, фактам и связям текущего тенанта.');
