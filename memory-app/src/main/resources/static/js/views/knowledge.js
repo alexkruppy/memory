@@ -108,21 +108,21 @@ export async function mountKnowledge(root) {
 
     function colorFor(kind) {
         const k = (kind || '').toUpperCase();
-        if (k.includes('PERSON') || k.includes('ЧЕЛ') || k.includes('PER')) return '#4f8cff';
-        if (k.includes('ORG') || k.includes('COMP')) return '#22c55e';
-        if (k.includes('CONTRACT') || k.includes('DOC') || k.includes('ДОГ')) return '#f59e0b';
-        if (k.includes('MONEY') || k.includes('AMOUNT') || k.includes('СУМ')) return '#ef4444';
-        if (k.includes('DATE') || k.includes('TERM') || k.includes('DEADLINE') || k.includes('СРОК')) return '#a78bfa';
-        return '#7dd3fc';
+        if (k.includes('PERSON') || k.includes('ЧЕЛ') || k.includes('PER')) return '#8b6cff';
+        if (k.includes('ORG') || k.includes('COMP')) return '#00e5ff';
+        if (k.includes('CONTRACT') || k.includes('DOC') || k.includes('ДОГ')) return '#ffbe5c';
+        if (k.includes('MONEY') || k.includes('AMOUNT') || k.includes('СУМ')) return '#ff4dd8';
+        if (k.includes('DATE') || k.includes('TERM') || k.includes('DEADLINE') || k.includes('СРОК')) return '#b18cff';
+        return '#5edfff';
     }
 
     function edgeColor(kind) {
         const k = (kind || '').toUpperCase();
-        if (k.includes('PARTY') || k.includes('CONTRACT') || k.includes('СДЕЛК')) return '#f59e0b';
-        if (k.includes('WORK') || k.includes('MEMBER') || k.includes('REPRESENT') || k.includes('РАБОТ')) return '#4f8cff';
-        if (k.includes('OWNS') || k.includes('PAY') || k.includes('ВЛАД')) return '#22c55e';
-        if (k.includes('RELATED') || k.includes('MENTION') || k.includes('СВЯЗ')) return '#94a3b8';
-        return '#8aa0c6';
+        if (k.includes('PARTY') || k.includes('CONTRACT') || k.includes('СДЕЛК')) return '#ffbe5c';
+        if (k.includes('WORK') || k.includes('MEMBER') || k.includes('REPRESENT') || k.includes('РАБОТ')) return '#8b6cff';
+        if (k.includes('OWNS') || k.includes('PAY') || k.includes('ВЛАД')) return '#36e6b4';
+        if (k.includes('RELATED') || k.includes('MENTION') || k.includes('СВЯЗ')) return '#7f9cbf';
+        return '#3e6d9e';
     }
 
     function renderGraph() {
@@ -296,7 +296,7 @@ export async function mountKnowledge(root) {
                 <button class="btn ghost sm" id="graph-relayout" title="Вернуть узлы на раскладку">Сбросить раскладку</button>
               </div>
             </div>
-            <div id="graph-wrap" style="width:100%;height:${h}px;overflow:hidden;border:1px solid rgba(255,255,255,.08);border-radius:12px;background:radial-gradient(circle at 50% 30%, #13203a 0%, #0b1220 70%);position:relative">
+            <div id="graph-wrap" style="width:100%;height:${h}px;overflow:hidden;border:1px solid rgba(0,229,255,.16);border-radius:12px;background:radial-gradient(circle at 50% 30%, rgba(0,229,255,.09) 0%, #070c1d 68%);position:relative;box-shadow:inset 0 0 46px rgba(0,229,255,.035)">
               <svg id="graph-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" style="display:block;width:100%;height:100%;user-select:none;cursor:grab">
                 <g id="graph-viewport">
                   ${edgeSvg}

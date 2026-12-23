@@ -7,25 +7,31 @@ export async function mountLogin(root) {
     <div class="login-wrap">
         <section class="login-hero">
             <div>
-                <div class="logo"><span class="mark">М</span><span>Память</span></div>
-                <h1>Корпоративная память,<br/>которая помнит всё</h1>
-                <p>Принимайте knowledge из текста, документов, голоса и видео.
-                   Система извлекает сущности и факты, строит граф связей и готовит
-                   черновики договоров со ссылками на источники.</p>
+                <div class="login-logo">
+                    <img class="brand-logo" src="/assets/logo.webp" alt="Логотип TAIMGEN" width="66" height="45"/>
+                    <span class="brand-copy"><strong>TAIMGEN</strong><small>Teal AI Management Generation</small></span>
+                </div>
+                <h1>Одна память<br/>для всей компании</h1>
+                <p>Соединяем документы, голос, видео и переписку в единую память компании.
+                   ИИ отвечает с цитатами и источниками, а знания и опыт остаются в организации.</p>
                 <div class="chips">
                     <span class="chip">📝 Текст</span>
                     <span class="chip">📎 Документы</span>
                     <span class="chip">🎙️ Голос</span>
                     <span class="chip">🎬 Видео</span>
-                    <span class="chip">🔎 Гибридный поиск</span>
+                    <span class="chip">🔊 Голосовые ответы</span>
                 </div>
             </div>
-            <div class="small" style="color:#a5b4fc">GigaChat · pgvector · Neo4j · Whisper</div>
+            <div class="login-tech">TAIMGEN · Teal AI Management Generation · проект Intelline</div>
         </section>
         <section class="login-form-side">
             <div class="login-card">
+                <div class="login-brand-mobile">
+                    <img class="brand-logo" src="/assets/logo.webp" alt="Логотип TAIMGEN" width="46" height="32"/>
+                    <span class="brand-copy"><strong>TAIMGEN</strong><small>Teal AI Management Generation</small></span>
+                </div>
                 <h2>Вход в систему</h2>
-                <p class="sub">Войдите, чтобы работать с памятью организации.</p>
+                <p class="sub">Доверие. Память. Преемственность.</p>
                 <div class="notice err" id="login-error" hidden></div>
                 <form id="login-form" autocomplete="on">
                     <div class="field">

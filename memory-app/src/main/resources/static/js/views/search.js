@@ -75,7 +75,7 @@ function renderResults(out, res) {
                             <span class="badge ok">${Math.round((it.score || 0) * 100)}%</span>
                         </div>
                         ${it.text ? `<div class="pre small">${esc(truncate(it.text, 320))}</div>` : ''}
-                        ${it.quote ? `<blockquote style="margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--brand-soft);background:#fff;border-radius:0 8px 8px 0">${esc(truncate(it.quote, 240))}</blockquote>` : ''}
+                        ${it.quote ? `<blockquote class="cite-quote">${esc(truncate(it.quote, 240))}</blockquote>` : ''}
                         ${scoreBars(it.componentScores)}
                         <div class="small muted mt">
                             источник: <span class="mono">${esc(it.sourceId || '—')}</span>

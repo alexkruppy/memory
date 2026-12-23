@@ -50,12 +50,15 @@ function shell(routeName) {
     root.className = 'app';
     root.innerHTML = `
         <aside class="sidebar">
-            <div class="brand"><span class="mark">М</span><span>Память</span></div>
+            <div class="brand">
+                <img class="brand-logo" src="/assets/logo.webp" alt="Логотип TAIMGEN" width="48" height="33"/>
+                <span class="brand-copy"><strong>TAIMGEN</strong><small>Teal AI Management Generation</small></span>
+            </div>
             <nav class="nav">
                 <div class="group">Работа</div>
                 ${navLinks}
             </nav>
-            <div class="foot">Корпоративная память<br/>v0.1 · облако</div>
+            <div class="foot"><strong>TAIMGEN</strong><br/>Доверие. Память. Преемственность.<br/>проект Intelline</div>
         </aside>
         <div class="main">
             <header class="topbar">
