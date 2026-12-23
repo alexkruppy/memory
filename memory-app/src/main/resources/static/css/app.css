@@ -556,6 +556,32 @@ video.preview { max-height: 320px; background: #000; }
     50% { box-shadow: 0 0 22px rgba(0, 229, 255, .38); }
 }
 
+/* ---------- Chat / dialogue ---------- */
+.chat-log { display: flex; flex-direction: column; gap: 14px; }
+.chat-msg { display: flex; flex-direction: column; gap: 4px; max-width: 92%; }
+.chat-msg.user { align-self: flex-end; align-items: flex-end; }
+.chat-msg.assistant { align-self: flex-start; align-items: stretch; }
+.chat-role {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+    color: #7f99bb;
+}
+.chat-bubble {
+    padding: 11px 14px; border-radius: 14px; font-size: 14.5px; line-height: 1.62;
+    word-break: break-word; border: 1px solid var(--line);
+}
+.chat-msg.user .chat-bubble {
+    background: linear-gradient(100deg, rgba(0, 229, 255, .16), rgba(124, 77, 255, .18));
+    border-color: rgba(0, 229, 255, .3); color: #eafcff; border-bottom-right-radius: 4px;
+}
+.chat-msg.assistant .chat-bubble {
+    background: rgba(255, 255, 255, .03); color: #e8f2ff; border-bottom-left-radius: 4px;
+}
+.chat-msg.assistant .chat-bubble.answer-text { font-size: 15px; }
+.chat-meta {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 5px;
+}
+.chat-meta .spacer { flex: 1; min-width: 8px; }
+
 /* ---------- Quotes / citations ---------- */
 .cite-quote {
     margin: 8px 0 0;

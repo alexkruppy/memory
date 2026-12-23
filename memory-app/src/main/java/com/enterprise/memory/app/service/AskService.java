@@ -40,6 +40,10 @@ public class AskService {
             "В корпоративной памяти пока недостаточно данных для ответа на этот вопрос. "
                     + "Загрузите связанные документы, заметки или расшифровки встреч и повторите вопрос.";
 
+    private static final int MAX_HISTORY_MESSAGES = 12;
+    private static final int MAX_HISTORY_MESSAGE_CHARS = 4000;
+    private static final int MAX_HISTORY_TOTAL_CHARS = 12000;
+
     private static final String HOW_ARE_YOU =
             "(?:как\\s+(?:(?:у\\s+)?(?:тебя|вас)\\s+)?(?:дела|делишки|настроение|жизнь|оно|сам|сама|ты|вы)"
                     + "(?:\\s+(?:сегодня|вообще|сейчас))?(?:\\s+у\\s+(?:тебя|вас))?"
@@ -96,17 +100,23 @@ public class AskService {
     }
 
     public AskResponse ask(String tenantId, String question, int topK) {
-        return ask(tenantId, question, topK, false);
+        return ask(tenantId, question, topK, false, List.of());
     }
 
     public AskResponse ask(String tenantId, String question, int topK, boolean freeStyle) {
+        return ask(tenantId, question, topK, freeStyle, List.of());
+    }
+
+    public AskResponse ask(String tenantId, String question, int topK, boolean freeStyle,
+                           List<LlmPort.ChatMessage> history) {
         String cleanQuestion = question == null ? "" : question.strip();
         int limit = topK <= 0 ? 8 : Math.min(topK, 20);
+        List<LlmPort.ChatMessage> dialogue = sanitizeHistory(history);
 
         boolean smallTalk = isSmallTalk(cleanQuestion);
         if (freeStyle || smallTalk) {
             return freeStyleAnswer(cleanQuestion, limit,
-                    freeStyle ? "requested" : "smalltalk", smallTalk);
+                    freeStyle ? "requested" : "smalltalk", smallTalk, dialogue);
         }
 
         RetrievalQuery query = new RetrievalQuery(cleanQuestion, limit, Set.of(), null, true, 2, Set.of());
@@ -119,6 +129,7 @@ public class AskService {
             diagnostics.put("topK", limit);
             diagnostics.put("citations", 0);
             diagnostics.put("fallback", true);
+            diagnostics.put("historyMessages", dialogue.size());
             return new AskResponse(cleanQuestion, NO_MEMORY_ANSWER,
                     llm.modelId(), llm.deterministic(), List.of(), diagnostics);
         }
@@ -169,7 +180,7 @@ public class AskService {
                         "context", context.toString()));
                 LlmPort.LlmResponse response = llm.complete(new LlmPort.LlmRequest(
                         prompt.id(), prompt.system(), prompt.user(),
-                        prompt.temperature(), prompt.maxTokens(), Map.of("task", "qa")));
+                        prompt.temperature(), prompt.maxTokens(), Map.of("task", "qa"), dialogue));
                 String content = response == null || response.content() == null ? "" : response.content().strip();
                 if (content.isBlank()) {
                     answer = extractiveAnswer(cleanQuestion, items);
@@ -198,12 +209,14 @@ public class AskService {
         diagnostics.put("topK", limit);
         diagnostics.put("citations", citations.size());
         diagnostics.put("fallback", fallback);
+        diagnostics.put("historyMessages", dialogue.size());
         diagnostics.put("search", result.diagnostics());
         return new AskResponse(cleanQuestion, answer, model, deterministic, citations, diagnostics);
     }
 
     /** Свободный ответ: без поиска по памяти и без цитат. */
-    private AskResponse freeStyleAnswer(String question, int limit, String reason, boolean smallTalk) {
+    private AskResponse freeStyleAnswer(String question, int limit, String reason, boolean smallTalk,
+                                        List<LlmPort.ChatMessage> history) {
         String answer;
         String model = llm.modelId();
         boolean deterministic = llm.deterministic();
@@ -225,7 +238,7 @@ public class AskService {
                         "note", note));
                 LlmPort.LlmResponse response = llm.complete(new LlmPort.LlmRequest(
                         prompt.id(), prompt.system(), prompt.user(),
-                        prompt.temperature(), prompt.maxTokens(), Map.of("task", "free-answer")));
+                        prompt.temperature(), prompt.maxTokens(), Map.of("task", "free-answer"), history));
                 String content = response == null || response.content() == null ? "" : response.content().strip();
                 if (content.isBlank()) {
                     answer = deterministicFreeAnswer(question, !smallTalk);
@@ -254,7 +267,49 @@ public class AskService {
         diagnostics.put("fallback", fallback);
         diagnostics.put("freeStyle", true);
         diagnostics.put("freeStyleReason", reason);
+        diagnostics.put("historyMessages", history.size());
         return new AskResponse(question, answer, model, deterministic, List.of(), diagnostics);
+    }
+
+    /**
+     * Оставляет только безопасные реплики user/assistant, ограничивает длину
+     * и сохраняет самые свежие сообщения, чтобы не раздувать запрос к LLM.
+     */
+    static List<LlmPort.ChatMessage> sanitizeHistory(List<LlmPort.ChatMessage> history) {
+        if (history == null || history.isEmpty()) {
+            return List.of();
+        }
+        List<LlmPort.ChatMessage> newestFirst = new ArrayList<>();
+        int remaining = MAX_HISTORY_TOTAL_CHARS;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            LlmPort.ChatMessage message = history.get(i);
+            if (message == null || (!message.isUser() && !message.isAssistant())) {
+                continue;
+            }
+            String content = safe(message.content()).strip();
+            if (content.isBlank()) {
+                continue;
+            }
+            if (content.length() > MAX_HISTORY_MESSAGE_CHARS) {
+                content = content.substring(0, MAX_HISTORY_MESSAGE_CHARS).stripTrailing();
+            }
+            if (content.length() > remaining) {
+                content = content.substring(0, remaining).stripTrailing();
+            }
+            if (content.isBlank()) {
+                break;
+            }
+            newestFirst.add(new LlmPort.ChatMessage(message.role(), content));
+            remaining -= content.length();
+            if (newestFirst.size() >= MAX_HISTORY_MESSAGES || remaining <= 0) {
+                break;
+            }
+        }
+        List<LlmPort.ChatMessage> result = new ArrayList<>(newestFirst.size());
+        for (int i = newestFirst.size() - 1; i >= 0; i--) {
+            result.add(newestFirst.get(i));
+        }
+        return List.copyOf(result);
     }
 
     /** Распознаёт приветствия, благодарности, прощания и вопросы «как дела / кто ты». */

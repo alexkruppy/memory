@@ -31,6 +31,14 @@ public class GigaChatLlmClient implements LlmPort, AutoCloseable {
         if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
             messages.add(new GigaChatClient.Message("system", request.systemPrompt()));
         }
+        for (LlmPort.ChatMessage message : request.history()) {
+            if (message == null || message.content().isBlank()) {
+                continue;
+            }
+            if (message.isUser() || message.isAssistant()) {
+                messages.add(new GigaChatClient.Message(message.role(), message.content()));
+            }
+        }
         messages.add(new GigaChatClient.Message("user",
                 request.userPrompt() == null ? "" : request.userPrompt()));
 

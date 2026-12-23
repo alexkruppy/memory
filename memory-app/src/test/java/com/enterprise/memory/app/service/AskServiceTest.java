@@ -165,6 +165,61 @@ class AskServiceTest {
     }
 
     @Test
+    @DisplayName("История диалога передаётся в LLM в свободном стиле без служебных ролей")
+    void historyIsPassedToFreeStyleLlm() {
+        HybridRetrievalService retrieval = mock(HybridRetrievalService.class);
+        StubLlm llm = new StubLlm("test-model", false, "Вас зовут Алексей.", null);
+        AskService service = new AskService(retrieval, llm, prompts);
+        List<LlmPort.ChatMessage> history = List.of(
+                new LlmPort.ChatMessage("system", "нельзя"),
+                LlmPort.ChatMessage.user("Меня зовут Алексей"),
+                LlmPort.ChatMessage.assistant("Приятно познакомиться, Алексей!"),
+                LlmPort.ChatMessage.user("   "));
+
+        AskResponse response = service.ask("t1", "Как меня зовут?", 8, true, history);
+
+        assertThat(response.diagnostics()).containsEntry("historyMessages", 2);
+        assertThat(llm.lastRequest).isNotNull();
+        assertThat(llm.lastRequest.history()).containsExactly(
+                LlmPort.ChatMessage.user("Меня зовут Алексей"),
+                LlmPort.ChatMessage.assistant("Приятно познакомиться, Алексей!"));
+    }
+
+    @Test
+    @DisplayName("Вопрос по памяти тоже получает историю диалога и сохраняет цитаты")
+    void historyIsPassedToMemoryAnswerLlm() {
+        HybridRetrievalService retrieval = mock(HybridRetrievalService.class);
+        when(retrieval.search(anyString(), any(RetrievalQuery.class))).thenReturn(withOneItem());
+        StubLlm llm = new StubLlm("test-model", false, "Оплата — 10000 рублей [1].", null);
+        AskService service = new AskService(retrieval, llm, prompts);
+
+        AskResponse response = service.ask("t1", "А какие сроки?", 8, false, List.of(
+                LlmPort.ChatMessage.user("Какие условия оплаты с ООО Ромашка?"),
+                LlmPort.ChatMessage.assistant("Оплата — 10000 рублей [1].")));
+
+        assertThat(response.citations()).hasSize(1);
+        assertThat(response.diagnostics()).containsEntry("historyMessages", 2);
+        assertThat(llm.lastRequest.history()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("Санитайзер истории оставляет только последние реплики в пределах лимита")
+    void sanitizeHistoryKeepsNewestMessages() {
+        List<LlmPort.ChatMessage> history = new java.util.ArrayList<>();
+        for (int i = 1; i <= 20; i++) {
+            history.add(i % 2 == 0
+                    ? LlmPort.ChatMessage.assistant("ответ " + i)
+                    : LlmPort.ChatMessage.user("вопрос " + i));
+        }
+
+        List<LlmPort.ChatMessage> sanitized = AskService.sanitizeHistory(history);
+
+        assertThat(sanitized).hasSize(12);
+        assertThat(sanitized.get(0).content()).isEqualTo("вопрос 9");
+        assertThat(sanitized.get(11).content()).isEqualTo("ответ 20");
+    }
+
+    @Test
     @DisplayName("Классификатор отличает светскую беседу от вопросов по памяти")
     void detectsSmallTalkOnlyForConversationalPhrases() {
         assertThat(AskService.isSmallTalk("Привет, как дела?")).isTrue();

@@ -103,6 +103,14 @@ public class OpenAiCompatibleLlmClient implements LlmPort, AutoCloseable {
         if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
             messages.add(new Message("system", request.systemPrompt()));
         }
+        for (LlmPort.ChatMessage message : request.history()) {
+            if (message == null || message.content().isBlank()) {
+                continue;
+            }
+            if (message.isUser() || message.isAssistant()) {
+                messages.add(new Message(message.role(), message.content()));
+            }
+        }
         messages.add(new Message("user", request.userPrompt() == null ? "" : request.userPrompt()));
 
         double effectiveTemperature = request.temperature() != null ? request.temperature() : temperature;

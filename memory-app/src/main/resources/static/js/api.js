@@ -149,8 +149,18 @@ export const api = {
 
     ingestText: (payload) => request('/api/v1/ingest/text', { method: 'POST', body: payload }),
 
-    ask: (question, topK = 8, freeStyle = false) =>
-        request('/api/v1/ask', { method: 'POST', body: { question, topK, freeStyle } }),
+    ask: (question, topK = 8, freeStyle = false, history = []) =>
+        request('/api/v1/ask', { method: 'POST', body: { question, topK, freeStyle, history } }),
+
+    askVoice: (file, topK = 8, freeStyle = false, history = []) => {
+        const fd = new FormData();
+        fd.append('file', file, file.name || 'question.webm');
+        fd.append('topK', String(topK));
+        fd.append('freeStyle', String(!!freeStyle));
+        fd.append('language', 'ru');
+        if (history && history.length) fd.append('history', JSON.stringify(history));
+        return request('/api/v1/ask/voice', { method: 'POST', body: fd });
+    },
 
     search: (q, opts = {}) => {
         const p = new URLSearchParams({ q, topK: opts.topK ?? 10 });

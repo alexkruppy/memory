@@ -1,8 +1,13 @@
-import { api } from '../api.js';
-import { esc, badge, emptyState, spinner, toast, truncate, bindFormEnter } from '../ui.js';
+import { api, session } from '../api.js';
+import { esc, badge, emptyState, toast, truncate, bindFormEnter } from '../ui.js';
 
 const TYPE_LABELS = { ENTITY: 'Сущность', FACT: 'Факт', RELATION: 'Связь', CONTENT: 'Материал' };
 const VOICE_KEY = 'memory.voice.auto';
+const HISTORY_KEY_PREFIX = 'memory.ask.history.v1:';
+const MAX_UI_HISTORY = 24;
+const MAX_API_HISTORY = 12;
+const MAX_HISTORY_CONTENT_CHARS = 4000;
+const MAX_RECORD_SECONDS = 60;
 const SYNTH = ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined')
     ? window.speechSynthesis
     : null;
@@ -15,12 +20,13 @@ export async function mountAsk(root) {
                 <div class="spacer"></div>
                 <span class="badge brand">цитаты и свободный стиль</span>
             </div>
-            <form id="a-form">
+            <form id="a-form" autocomplete="off">
                 <div class="field">
                     <label for="a-q">Что вы хотите узнать?</label>
                     <textarea class="textarea" id="a-q" style="min-height:92px"
                         placeholder="Например: «Привет, как дела?» или «Какие условия оплаты согласованы с ООО «Ромашка»?»"></textarea>
-                    <div class="small muted" style="margin-top:5px">Enter — отправить, Shift+Enter — новая строка.</div>
+                    <div class="small muted" style="margin-top:5px">Enter — отправить, Shift+Enter — новая строка.
+                        Предыдущие реплики диалога передаются модели, поэтому можно спрашивать «а какие сроки?» и «а что ещё?».</div>
                 </div>
                 <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
                     <div class="field" style="margin:0;max-width:170px">
@@ -44,11 +50,14 @@ export async function mountAsk(root) {
                         <span class="voice-note" id="a-voice-note"></span>
                     </div>
                     <div class="spacer"></div>
+                    <button class="btn soft" id="a-mic" type="button">🎙️ Вопрос голосом</button>
                     <button class="btn" id="a-go" type="submit">Спросить память</button>
                 </div>
+                <div class="small muted" id="a-mic-note" style="margin-top:10px"></div>
             </form>
             <div class="small muted mt">Обычный режим ищет по корпоративной памяти (вектор + полнотекст + граф) и ссылается на источники.
                 На приветствия и вопросы вроде «как дела» ассистент ответит живо сам, а «Свободный стиль» включает такую беседу для любого вопроса — без поиска и цитат.
+                Голосовой вопрос распознаётся Whisper и сразу отправляется в память; сама запись вопроса в память не сохраняется.
                 Голосовые ответы синтезируются прямо в браузере через Web Speech API.</div>
         </div>
         <div id="a-out" class="mt"></div>`;
@@ -61,10 +70,12 @@ export async function mountAsk(root) {
     const btn = root.querySelector('#a-go');
     const voiceToggle = root.querySelector('#a-voice');
     const voiceNote = root.querySelector('#a-voice-note');
+    const micBtn = root.querySelector('#a-mic');
+    const micNote = root.querySelector('#a-mic-note');
 
     const idleLabel = () => (freeToggle.checked ? 'Спросить в свободном стиле' : 'Спросить память');
     freeToggle.addEventListener('change', () => {
-        if (!btn.disabled) btn.textContent = idleLabel();
+        if (!busy && !recording) btn.textContent = idleLabel();
     });
 
     const supported = !!SYNTH;
@@ -74,6 +85,30 @@ export async function mountAsk(root) {
     let speakSession = 0;
     let speakBtn = null;
     let lastAnswer = '';
+    let lastResponse = null;
+    let history = loadHistory();
+    let errorMessage = '';
+    let busy = false;
+    let pending = null;
+    let elapsedTimer = null;
+    let unmounted = false;
+
+    const hasMediaDevices = !!(navigator.mediaDevices
+        && typeof navigator.mediaDevices.getUserMedia === 'function');
+    const hasRecorder = hasMediaDevices && typeof window.MediaRecorder !== 'undefined';
+    let recorder = null;
+    let chunks = [];
+    let activeStream = null;
+    let recording = false;
+    let micStarting = false;
+    let recordTimer = null;
+    let recordSeconds = 0;
+    let cancelRecording = false;
+
+    if (history.length) {
+        const lastAssistant = [...history].reverse().find((m) => m.role === 'assistant');
+        lastAnswer = lastAssistant ? lastAssistant.content : '';
+    }
 
     if (supported) {
         voiceToggle.checked = autoSpeak;
@@ -86,6 +121,64 @@ export async function mountAsk(root) {
         voiceToggle.checked = false;
         voiceToggle.disabled = true;
         voiceNote.textContent = 'Озвучивание недоступно: браузер не поддерживает Web Speech API.';
+    }
+
+    if (!hasRecorder) {
+        micBtn.disabled = true;
+        micBtn.textContent = '🎙️ Голос недоступен';
+        const secureUrl = `https://${location.hostname}/#/ask`;
+        if (!window.isSecureContext) {
+            micNote.innerHTML = `<strong>Голосовой вопрос недоступен:</strong> страница открыта по незащищённому
+                <strong>HTTP</strong> (${esc(location.origin)}). Браузер разрешает микрофон только по
+                <strong>HTTPS</strong> или на <strong>localhost</strong>.
+                <a class="btn soft sm" style="margin-left:8px" href="${esc(secureUrl)}">Открыть по HTTPS</a>`;
+        } else {
+            micNote.innerHTML = `<strong>Голосовой вопрос недоступен.</strong> Браузер не предоставил
+                <strong>MediaRecorder</strong> или доступ к <strong>mediaDevices</strong>. Введите вопрос текстом
+                или откройте приложение в актуальном Chrome, Edge или Firefox.`;
+        }
+    } else {
+        showMicIdle();
+    }
+
+    function historyKey() {
+        const user = session.user || {};
+        return HISTORY_KEY_PREFIX + (user.username || user.displayName || 'anon');
+    }
+
+    function loadHistory() {
+        try {
+            const parsed = JSON.parse(sessionStorage.getItem(historyKey()) || '[]');
+            if (!Array.isArray(parsed)) return [];
+            return parsed
+                .filter((m) => m && (m.role === 'user' || m.role === 'assistant')
+                    && typeof m.content === 'string' && m.content.trim())
+                .map((m) => ({
+                    role: m.role,
+                    content: m.content.trim().slice(0, MAX_HISTORY_CONTENT_CHARS)
+                }))
+                .slice(-MAX_UI_HISTORY);
+        } catch {
+            return [];
+        }
+    }
+
+    function saveHistory() {
+        try {
+            if (history.length) sessionStorage.setItem(historyKey(), JSON.stringify(history));
+            else sessionStorage.removeItem(historyKey());
+        } catch { /* sessionStorage может быть недоступен */ }
+    }
+
+    function apiHistory() {
+        return history.slice(-MAX_API_HISTORY);
+    }
+
+    function addTurn(question, answer) {
+        history.push({ role: 'user', content: String(question || '').trim().slice(0, MAX_HISTORY_CONTENT_CHARS) });
+        history.push({ role: 'assistant', content: String(answer || '').trim().slice(0, MAX_HISTORY_CONTENT_CHARS) });
+        history = history.slice(-MAX_UI_HISTORY);
+        saveHistory();
     }
 
     function readVoicePreference() {
@@ -135,29 +228,29 @@ export async function mountAsk(root) {
         const text = speechText(raw);
         if (!text) return;
         loadVoices();
-        const session = ++speakSession;
+        const sessionId = ++speakSession;
         try { SYNTH.cancel(); } catch { /* ignore */ }
         setSpeaking(true);
 
-        const chunks = splitForSpeech(text);
+        const parts = splitForSpeech(text);
         let index = 0;
         const next = () => {
-            if (session !== speakSession) return;
-            if (index >= chunks.length) {
+            if (sessionId !== speakSession) return;
+            if (index >= parts.length) {
                 setSpeaking(false);
                 return;
             }
-            const utterance = new SpeechSynthesisUtterance(chunks[index++]);
+            const utterance = new SpeechSynthesisUtterance(parts[index++]);
             if (selectedVoice) utterance.voice = selectedVoice;
             utterance.lang = selectedVoice && selectedVoice.lang ? selectedVoice.lang : 'ru-RU';
             utterance.rate = 0.96;
             utterance.pitch = 1;
             utterance.volume = 1;
             utterance.onend = () => {
-                if (session === speakSession) next();
+                if (sessionId === speakSession) next();
             };
             utterance.onerror = (event) => {
-                if (session !== speakSession) return;
+                if (sessionId !== speakSession) return;
                 const code = event && event.error ? event.error : '';
                 if (code && code !== 'interrupted' && code !== 'canceled') {
                     toast('Не удалось озвучить ответ: ' + code, 'err');
@@ -185,94 +278,377 @@ export async function mountAsk(root) {
         }
     });
 
-    async function run() {
-        if (btn.disabled) return;
+    out.addEventListener('click', (e) => {
+        if (e.target.closest('#a-clear')) {
+            clearDialog();
+            return;
+        }
+        if (e.target.closest('#a-speak')) {
+            if (speaking) stopSpeaking();
+            else speak(lastAnswer);
+        }
+    });
+
+    function clearDialog() {
+        if (recording || busy) return;
+        stopSpeaking();
+        history = [];
+        lastResponse = null;
+        lastAnswer = '';
+        errorMessage = '';
+        saveHistory();
+        render();
+        q.focus();
+    }
+
+    function showMicIdle() {
+        if (!hasRecorder || recording || busy) return;
+        micNote.textContent = `Нажмите «Вопрос голосом», задайте вопрос вслух и остановите запись — до ${MAX_RECORD_SECONDS} с. `
+            + 'Речь распознается Whisper, вопрос сразу уйдёт в память.';
+    }
+
+    function fmtRecordTime(total) {
+        const seconds = Math.max(0, Math.floor(total));
+        const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
+        const ss = String(seconds % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+    }
+
+    function syncControls() {
+        btn.disabled = busy || recording || micStarting;
+        micBtn.disabled = !hasRecorder || busy || micStarting;
+        if (!busy && !recording && !micStarting) {
+            btn.textContent = idleLabel();
+        }
+        if (!hasRecorder) return;
+        if (recording) {
+            micBtn.textContent = `⏹ Остановить и спросить · ${fmtRecordTime(recordSeconds)}`;
+            micBtn.classList.add('danger');
+        } else if (micStarting) {
+            micBtn.textContent = '⏳ Включаем микрофон…';
+            micBtn.classList.remove('danger');
+        } else {
+            micBtn.textContent = busy ? '⏳ Подождите…' : '🎙️ Вопрос голосом';
+            micBtn.classList.remove('danger');
+        }
+    }
+
+    function startBusy(kind, question, label) {
+        busy = true;
+        pending = { kind, question: question || '', label };
+        errorMessage = '';
+        clearInterval(elapsedTimer);
+        const startedAt = Date.now();
+        elapsedTimer = setInterval(() => {
+            const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+            const elapsed = out.querySelector('#a-elapsed');
+            if (elapsed) elapsed.textContent = `${seconds} с`;
+            if (pending && pending.kind === 'text') {
+                btn.innerHTML = `<span class="spinner sm"></span> Думаем… ${seconds} с`;
+            }
+            if (pending && pending.kind === 'voice' && hasRecorder) {
+                micNote.innerHTML = `<span class="spinner sm"></span> ${esc(pending.label)} ${seconds} с`;
+            }
+        }, 1000);
+        syncControls();
+        if (kind === 'voice' && hasRecorder) {
+            micNote.innerHTML = `<span class="spinner sm"></span> ${esc(label)} 0 с`;
+        }
+        render();
+    }
+
+    function finishBusy() {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+        busy = false;
+        pending = null;
+        syncControls();
+        if (hasRecorder) showMicIdle();
+    }
+
+    async function runTyped() {
+        if (busy || recording || micStarting) return;
         const question = q.value.trim();
         const freeStyle = freeToggle.checked;
         if (!question) {
             toast('Введите вопрос', 'err');
             return;
         }
-        btn.disabled = true;
+        const limit = Number(topk.value) || 8;
         stopSpeaking();
-        lastAnswer = '';
-        const startedAt = Date.now();
-        let elapsedTimer = null;
-        const showElapsed = () => {
-            const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-            btn.innerHTML = `<span class="spinner sm"></span> Думаем… ${seconds} с`;
-        };
-        showElapsed();
-        elapsedTimer = setInterval(showElapsed, 1000);
-        out.innerHTML = spinner(freeStyle ? 'Готовим свободный ответ…' : 'Ищем по памяти и готовим ответ…');
+        startBusy('text', question,
+            freeStyle ? 'Готовим свободный ответ…' : 'Ищем по памяти и готовим ответ…');
         try {
-            const res = await api.ask(question, Number(topk.value) || 8, freeStyle);
-            lastAnswer = res.answer || '';
-            out.innerHTML = renderAnswer(res, supported);
-            speakBtn = out.querySelector('#a-speak');
-            if (speakBtn) {
-                speakBtn.addEventListener('click', () => {
-                    if (speaking) stopSpeaking();
-                    else speak(lastAnswer);
-                });
-            }
-            if (autoSpeak && lastAnswer) speak(lastAnswer);
+            const res = await api.ask(question, limit, freeStyle, apiHistory());
+            const recognized = String(res.question || question).trim() || question;
+            const answer = res.answer || '';
+            lastResponse = res;
+            lastAnswer = answer;
+            addTurn(recognized, answer);
+            q.value = '';
+            finishBusy();
+            render();
+            if (autoSpeak && answer) speak(answer);
         } catch (e) {
-            out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
-        } finally {
-            clearInterval(elapsedTimer);
-            btn.disabled = false;
-            btn.textContent = idleLabel();
+            finishBusy();
+            errorMessage = e.message || 'Не удалось получить ответ';
+            render();
+            toast(errorMessage, 'err');
         }
     }
 
+    async function askVoice(file) {
+        const limit = Number(topk.value) || 8;
+        const freeStyle = freeToggle.checked;
+        stopSpeaking();
+        startBusy('voice', '', 'Распознаём речь и ищем ответ…');
+        try {
+            const res = await api.askVoice(file, limit, freeStyle, apiHistory());
+            const transcript = String(res.question || '').trim() || 'Голосовой вопрос';
+            const answer = res.answer || '';
+            lastResponse = res;
+            lastAnswer = answer;
+            addTurn(transcript, answer);
+            q.value = transcript;
+            finishBusy();
+            render();
+            if (autoSpeak && answer) speak(answer);
+        } catch (e) {
+            finishBusy();
+            errorMessage = e.message || 'Не удалось распознать голосовой вопрос';
+            render();
+            toast(errorMessage, 'err');
+        }
+    }
+
+    function releaseStream() {
+        if (activeStream) {
+            try { activeStream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+            activeStream = null;
+        }
+    }
+
+    function stopRecording() {
+        if (recorder && recorder.state === 'recording') {
+            try { recorder.stop(); } catch { /* onstop или cleanup */ }
+        }
+    }
+
+    function startRecording() {
+        if (!hasRecorder || busy || recording || micStarting) return;
+        errorMessage = '';
+        micStarting = true;
+        syncControls();
+        (async () => {
+            try {
+                activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (e) {
+                micStarting = false;
+                syncControls();
+                const reason = e && (e.name === 'NotAllowedError'
+                    ? 'разрешение на микрофон не выдано'
+                    : (e.message || e.name)) || 'неизвестная ошибка';
+                toast('Не удалось включить микрофон: ' + reason, 'err');
+                micNote.textContent = 'Микрофон недоступен: ' + reason;
+                return;
+            }
+            micStarting = false;
+            if (unmounted) {
+                releaseStream();
+                syncControls();
+                return;
+            }
+            let mime = '';
+            const variants = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+            try {
+                if (typeof MediaRecorder.isTypeSupported === 'function') {
+                    mime = variants.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+                }
+            } catch { /* ignore */ }
+            let current;
+            try {
+                current = new MediaRecorder(activeStream, mime ? { mimeType: mime } : undefined);
+            } catch (e) {
+                releaseStream();
+                toast('Не удалось начать запись: ' + (e.message || e.name), 'err');
+                return;
+            }
+            recorder = current;
+            chunks = [];
+            cancelRecording = false;
+            current.ondataavailable = (event) => {
+                if (event.data && event.data.size) chunks.push(event.data);
+            };
+            current.onerror = () => {
+                toast('Ошибка записи звука', 'err');
+            };
+            current.onstop = () => {
+                clearInterval(recordTimer);
+                recordTimer = null;
+                recording = false;
+                releaseStream();
+                const blob = new Blob(chunks, { type: current.mimeType || mime || 'audio/webm' });
+                chunks = [];
+                recorder = null;
+                if (unmounted || cancelRecording) {
+                    syncControls();
+                    return;
+                }
+                if (!blob.size) {
+                    syncControls();
+                    showMicIdle();
+                    toast('Запись пустая — попробуйте ещё раз', 'err');
+                    return;
+                }
+                const type = blob.type || 'audio/webm';
+                const ext = /ogg/i.test(type) ? 'ogg' : (/mp4|m4a/i.test(type) ? 'm4a' : 'webm');
+                const file = new File([blob], `question.${ext}`, { type });
+                syncControls();
+                askVoice(file);
+            };
+            recording = true;
+            recordSeconds = 0;
+            current.start();
+            micNote.innerHTML = `<span class="rec-dot live" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>
+                Идёт запись… Говорите вопрос, затем нажмите «Остановить и спросить».`;
+            clearInterval(recordTimer);
+            recordTimer = setInterval(() => {
+                recordSeconds++;
+                syncControls();
+                if (recordSeconds >= MAX_RECORD_SECONDS) {
+                    stopRecording();
+                }
+            }, 1000);
+            syncControls();
+        })();
+    }
+
+    micBtn.addEventListener('click', () => {
+        if (recording) stopRecording();
+        else startRecording();
+    });
+
     form.addEventListener('submit', (e) => {
         e.preventDefault();
-        run();
+        runTyped();
     });
     bindFormEnter(form);
+
+    function render() {
+        const errorHtml = errorMessage ? `<div class="notice err">${esc(errorMessage)}</div>` : '';
+        if (!history.length && !lastResponse && !pending) {
+            out.innerHTML = errorHtml + emptyState('💬', 'Задайте вопрос',
+                'Память ответит по загруженным документам, заметкам, аудио и видео и покажет цитаты. '
+                + 'Можно задать вопрос голосом или включить «Озвучивать ответ».');
+            speakBtn = null;
+            return;
+        }
+
+        const rows = [...history];
+        if (pending && pending.question) {
+            rows.push({ role: 'user', content: pending.question });
+        }
+        const items = rows.map((message, index) => {
+            const isUser = message.role === 'user';
+            const isLatestAssistant = !isUser && !pending && index === rows.length - 1;
+            const content = isUser
+                ? esc(message.content).replaceAll('\n', '<br/>')
+                : esc(message.content).replaceAll('\n', '<br/>');
+            return `
+                <div class="chat-msg ${isUser ? 'user' : 'assistant'}">
+                    <div class="chat-role">${isUser ? 'Вы' : 'Ассистент'}</div>
+                    <div class="chat-bubble${isUser ? '' : ' answer-text'}">${content}</div>
+                    ${isLatestAssistant ? renderLatestMeta(lastResponse, supported) : ''}
+                </div>`;
+        }).join('');
+
+        const thinking = pending ? `
+            <div class="chat-msg assistant">
+                <div class="chat-role">Ассистент</div>
+                <div class="chat-bubble"><span class="spinner sm"></span>
+                    ${esc(pending.label)} <span id="a-elapsed">0 с</span></div>
+            </div>` : '';
+
+        const userTurns = history.filter((m) => m.role === 'user').length;
+        out.innerHTML = `${errorHtml}
+            <div class="card">
+                <div class="card-head">
+                    <h3>Диалог</h3>
+                    <span class="badge">${userTurns} ${plural(userTurns, ['вопрос', 'вопроса', 'вопросов'])}</span>
+                    ${apiHistory().length ? badge('контекст: ' + apiHistory().length, 'brand') : ''}
+                    <div class="spacer"></div>
+                    <button class="btn ghost sm" id="a-clear" type="button" ${(busy || recording) ? 'disabled' : ''}>Новый диалог</button>
+                </div>
+                <div class="chat-log">${items}${thinking}</div>
+            </div>
+            ${!pending ? renderLatestDetails(lastResponse) : ''}`;
+        speakBtn = out.querySelector('#a-speak');
+    }
+
+    render();
 
     const initialQuestion = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
     if (initialQuestion) {
         q.value = initialQuestion;
-        run();
-    } else {
-        out.innerHTML = emptyState('💬', 'Задайте вопрос', 'Память ответит по загруженным документам, заметкам, аудио и видео и покажет цитаты. Включите «Озвучивать ответ», чтобы услышать голосовой ответ.');
+        runTyped();
     }
 
     return () => {
+        unmounted = true;
+        cancelRecording = true;
+        clearInterval(elapsedTimer);
+        clearInterval(recordTimer);
         stopSpeaking();
+        if (recorder && recorder.state === 'recording') {
+            try { recorder.stop(); } catch { /* ignore */ }
+        }
+        releaseStream();
         if (SYNTH && SYNTH.onvoiceschanged === loadVoices) {
             SYNTH.onvoiceschanged = null;
         }
     };
 }
 
-function renderAnswer(res, voiceSupported) {
-    const citations = res.citations || [];
+function plural(count, forms) {
+    const n = Math.abs(Number(count) || 0) % 100;
+    const n1 = n % 10;
+    if (n > 10 && n < 20) return forms[2];
+    if (n1 > 1 && n1 < 5) return forms[1];
+    if (n1 === 1) return forms[0];
+    return forms[2];
+}
+
+function renderLatestMeta(res, voiceSupported) {
+    if (!res) {
+        return `<div class="chat-meta">
+            <span class="small muted">ответ из истории диалога</span>
+            <div class="spacer"></div>
+            ${voiceSupported ? `<button class="btn soft sm voice-btn" id="a-speak" type="button">🔊 Озвучить</button>` : ''}
+        </div>`;
+    }
     const diag = res.diagnostics || {};
     const free = diag.mode === 'free' || diag.freeStyle === true;
-    const answer = esc(res.answer || '').replaceAll('\n', '<br/>');
-    const modeBadge = free ? badge('свободный стиль', 'brand') : badge('ответ по памяти', 'ok');
-    const meta = `${modeBadge} ${res.deterministic
-        ? badge('детерминированный ответ', '')
-        : badge('LLM', 'brand')}`;
+    const historyUsed = Number(diag.historyMessages || 0);
     const sourceInfo = free
         ? 'Свободный ответ без поиска по памяти и цитат'
-        : `Источников: ${citations.length}${diag.retrieved != null ? ' · найдено фрагментов: ' + esc(diag.retrieved) : ''}`;
-    return `
-        <div class="card">
-            <div class="card-head">
-                <h3>Ответ</h3>
-                <div class="spacer"></div>
-                ${voiceSupported ? `<button class="btn soft sm voice-btn" id="a-speak" type="button">🔊 Озвучить</button>` : ''}
-                ${meta}
-                ${res.model ? `<span class="small muted mono">${esc(res.model)}</span>` : ''}
-            </div>
-            <div class="pre answer-text">${answer}</div>
-            <div class="small muted mt">${sourceInfo}
-                ${voiceSupported ? ' · голос: синтез речи браузера' : ''}</div>
+        : `Источников: ${(res.citations || []).length}`
+            + (diag.retrieved != null ? ' · найдено фрагментов: ' + esc(diag.retrieved) : '');
+    return `<div class="chat-meta">
+            ${free ? badge('свободный стиль', 'brand') : badge('ответ по памяти', 'ok')}
+            ${res.deterministic ? badge('детерминированный ответ', '') : badge('LLM', 'brand')}
+            ${res.model ? `<span class="small muted mono">${esc(res.model)}</span>` : ''}
+            ${historyUsed > 0 ? badge('контекст: ' + historyUsed, '') : ''}
+            ${diag.input === 'voice' ? badge('голосовой вопрос', 'audio') : ''}
+            <div class="spacer"></div>
+            ${voiceSupported ? `<button class="btn soft sm voice-btn" id="a-speak" type="button">🔊 Озвучить</button>` : ''}
         </div>
+        <div class="small muted" style="margin-top:5px">${sourceInfo}</div>`;
+}
+
+function renderLatestDetails(res) {
+    if (!res) return '';
+    const citations = res.citations || [];
+    return `
         ${citations.length ? `<div class="card mt">
             <div class="card-head"><h3>Цитаты и источники</h3><div class="spacer"></div>
                 <span class="small muted">клик по номеру — переход к поиску</span></div>
