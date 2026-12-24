@@ -3,7 +3,8 @@ import { esc, badge, emptyState, toast, truncate, bindFormEnter } from '../ui.js
 
 const TYPE_LABELS = { ENTITY: 'Сущность', FACT: 'Факт', RELATION: 'Связь', CONTENT: 'Материал' };
 const VOICE_KEY = 'memory.voice.auto';
-const TEMPERATURE_KEY = 'memory.ask.temperature';
+const LEGACY_TEMPERATURE_KEY = 'memory.ask.temperature';
+const TEMPERATURE_SESSION_PREFIX = 'memory.ask.temperature.session.';
 const TEMPERATURE_MIN = 0;
 const TEMPERATURE_MAX = 2;
 const FALLBACK_TEMPERATURES = { memory: 0.3, free: 0.7 };
@@ -38,11 +39,23 @@ export async function mountAsk(root) {
                         <label for="a-topk">Фрагментов (topK)</label>
                         <input class="input" id="a-topk" type="number" min="1" max="20" value="8"/>
                     </div>
-                    <div class="field" style="margin:0;max-width:190px"
+                    <div class="field temp-field"
                          title="0 — точнее и стабильнее, 2 — свободнее. По умолчанию действует настройка сервера или промпта.">
-                        <label for="a-temp">Температура LLM (0–2)</label>
-                        <input class="input" id="a-temp" type="number" min="0" max="2" step="0.1"
-                               value="0.3" inputmode="decimal"/>
+                        <div class="temp-head">
+                            <label for="a-temp">Температура LLM (0–2)</label>
+                            <span class="temp-val" id="a-temp-val">0.30</span>
+                        </div>
+                        <input class="temp-range" id="a-temp" type="range" min="0" max="2" step="0.01"
+                               value="0.3" aria-describedby="a-temp-hint"/>
+                        <div class="temp-foot">
+                            <div class="temp-scope" role="group" aria-label="Область действия температуры">
+                                <button class="temp-scope-btn active" type="button" data-temp-scope="session"
+                                        aria-pressed="true" title="Температура для всех вопросов текущего диалога">Сессия</button>
+                                <button class="temp-scope-btn" type="button" data-temp-scope="question"
+                                        aria-pressed="false" title="Температура только для следующего вопроса">Вопрос</button>
+                            </div>
+                            <span class="temp-hint" id="a-temp-hint">на все вопросы диалога</span>
+                        </div>
                     </div>
                     <div class="voice-row">
                         <label class="check" for="a-free">
@@ -71,7 +84,9 @@ export async function mountAsk(root) {
                 У обычного режима и свободного стиля отдельные сохраняемые контексты; «Новый диалог» очищает только текущий режим.
                 Голосовой вопрос распознаётся Whisper и сразу отправляется в память; сама запись вопроса в память не сохраняется.
                 Голосовые ответы синтезируются на сервере через Silero TTS и воспроизводятся в браузере.
-                Температура LLM (0–2) управляет вариативностью ответа: значение из формы сохраняется в браузере.</div>
+                Температура LLM (0–2) задаётся ползунком: «Сессия» — для всех вопросов текущего диалога
+                (запоминается в браузере отдельно для поиска по памяти и свободного стиля), «Вопрос» — только для следующего вопроса.
+                «Новый диалог» сбрасывает температуру сессии к значению сервера.</div>
         </div>
         <div id="a-out" class="mt"></div>`;
 
@@ -79,6 +94,9 @@ export async function mountAsk(root) {
     const q = root.querySelector('#a-q');
     const topk = root.querySelector('#a-topk');
     const tempInput = root.querySelector('#a-temp');
+    const tempValue = root.querySelector('#a-temp-val');
+    const tempHint = root.querySelector('#a-temp-hint');
+    const tempScopeBtns = [...root.querySelectorAll('[data-temp-scope]')];
     const freeToggle = root.querySelector('#a-free');
     const out = root.querySelector('#a-out');
     const btn = root.querySelector('#a-go');
@@ -96,7 +114,7 @@ export async function mountAsk(root) {
         stopSpeaking();
         errorMessage = '';
         syncGlobals();
-        if (!tempTouched) applyDefaultTemperature();
+        renderTemperatureControl();
         render();
         loadModeHistory(activeMode, true);
         btn.textContent = idleLabel();
@@ -129,28 +147,26 @@ export async function mountAsk(root) {
     let unmounted = false;
 
     let serverTemperatures = { ...FALLBACK_TEMPERATURES };
-    let tempTouched = false;
-    const storedTemperature = readStoredTemperature();
-    if (storedTemperature !== null) {
-        tempTouched = true;
-        tempInput.value = formatTemperature(storedTemperature);
-    } else {
-        tempInput.value = formatTemperature(serverTemperatures[activeMode]);
-    }
+    let tempScope = 'session';
+    let questionTemperature = null;
+    migrateLegacyTemperature();
+    renderTemperatureControl();
     const metaTemperaturePromise = loadMetaTemperature();
+    tempScopeBtns.forEach((scopeBtn) => {
+        scopeBtn.addEventListener('click', () => {
+            if (busy || clearing || recording || micStarting) return;
+            setTempScope(scopeBtn.dataset.tempScope);
+        });
+    });
     tempInput.addEventListener('input', () => {
         const value = parseTemperatureValue(tempInput.value);
-        if (!tempInput.value.trim()) {
-            tempTouched = false;
-            clearStoredTemperature();
-            return;
+        if (!Number.isFinite(value) || value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) return;
+        if (tempScope === 'question') {
+            questionTemperature = value;
+        } else {
+            writeStoredSessionTemperature(activeMode, value);
         }
-        if (!Number.isFinite(value) || value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) {
-            tempTouched = true;
-            return;
-        }
-        tempTouched = true;
-        writeStoredTemperature(value);
+        renderTemperatureControl();
     });
 
     const hasMediaDevices = !!(navigator.mediaDevices
@@ -284,9 +300,13 @@ export async function mountAsk(root) {
         } catch { /* localStorage может быть недоступен */ }
     }
 
-    function readStoredTemperature() {
+    function temperatureSessionKey(mode) {
+        return TEMPERATURE_SESSION_PREFIX + mode;
+    }
+
+    function readStoredSessionTemperature(mode) {
         try {
-            const raw = localStorage.getItem(TEMPERATURE_KEY);
+            const raw = localStorage.getItem(temperatureSessionKey(mode));
             if (raw === null || raw === '') return null;
             const value = parseTemperatureValue(raw);
             return Number.isFinite(value) && value >= TEMPERATURE_MIN && value <= TEMPERATURE_MAX ? value : null;
@@ -295,16 +315,77 @@ export async function mountAsk(root) {
         }
     }
 
-    function writeStoredTemperature(value) {
+    function writeStoredSessionTemperature(mode, value) {
         try {
-            localStorage.setItem(TEMPERATURE_KEY, formatTemperature(value));
+            localStorage.setItem(temperatureSessionKey(mode), String(value));
         } catch { /* localStorage может быть недоступен */ }
     }
 
-    function clearStoredTemperature() {
+    function clearStoredSessionTemperature(mode) {
         try {
-            localStorage.removeItem(TEMPERATURE_KEY);
+            localStorage.removeItem(temperatureSessionKey(mode));
         } catch { /* localStorage может быть недоступен */ }
+    }
+
+    function migrateLegacyTemperature() {
+        try {
+            const raw = localStorage.getItem(LEGACY_TEMPERATURE_KEY);
+            if (raw === null) return;
+            const value = parseTemperatureValue(raw);
+            if (Number.isFinite(value) && value >= TEMPERATURE_MIN && value <= TEMPERATURE_MAX) {
+                ['memory', 'free'].forEach((mode) => {
+                    if (readStoredSessionTemperature(mode) === null) {
+                        writeStoredSessionTemperature(mode, value);
+                    }
+                });
+            }
+            localStorage.removeItem(LEGACY_TEMPERATURE_KEY);
+        } catch { /* localStorage может быть недоступен */ }
+    }
+
+    function currentSessionTemperature(mode = activeMode) {
+        const stored = readStoredSessionTemperature(mode);
+        if (stored !== null) return stored;
+        const fallback = serverTemperatures[mode];
+        return Number.isFinite(fallback) ? fallback : FALLBACK_TEMPERATURES.memory;
+    }
+
+    function updateTemperatureScopeUI() {
+        tempScopeBtns.forEach((scopeBtn) => {
+            const isActive = scopeBtn.dataset.tempScope === tempScope;
+            scopeBtn.classList.toggle('active', isActive);
+            scopeBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        });
+        tempHint.textContent = tempScope === 'question'
+            ? 'только для следующего вопроса'
+            : 'на все вопросы диалога';
+    }
+
+    function renderTemperatureControl() {
+        const displayed = tempScope === 'question' && questionTemperature !== null
+            ? questionTemperature
+            : currentSessionTemperature();
+        const value = Number(displayed);
+        tempInput.value = String(value);
+        tempValue.textContent = formatTemperature(value);
+        const pct = ((value - TEMPERATURE_MIN) / (TEMPERATURE_MAX - TEMPERATURE_MIN)) * 100;
+        tempInput.style.setProperty('--pct', Math.max(0, Math.min(100, pct)).toFixed(1) + '%');
+        updateTemperatureScopeUI();
+    }
+
+    function setTempScope(scope) {
+        if (scope !== 'session' && scope !== 'question') return;
+        if (scope === tempScope) return;
+        tempScope = scope;
+        questionTemperature = null;
+        renderTemperatureControl();
+    }
+
+    function consumeQuestionTemperature() {
+        if (tempScope !== 'question') return;
+        tempScope = 'session';
+        questionTemperature = null;
+        renderTemperatureControl();
     }
 
     function loadMetaTemperature() {
@@ -320,22 +401,19 @@ export async function mountAsk(root) {
             if (Number.isFinite(free) && free >= TEMPERATURE_MIN && free <= TEMPERATURE_MAX) {
                 serverTemperatures.free = free;
             }
-            if (!tempTouched) applyDefaultTemperature();
+            renderTemperatureControl();
         }).catch(() => { /* остаются значения промптов по умолчанию */ });
     }
 
-    function applyDefaultTemperature() {
-        tempInput.value = formatTemperature(serverTemperatures[activeMode] ?? FALLBACK_TEMPERATURES.memory);
-    }
-
     async function resolveTemperature() {
-        if (!tempTouched) {
+        if (readStoredSessionTemperature(activeMode) === null) {
             await metaTemperaturePromise;
-            if (!unmounted && !tempTouched) applyDefaultTemperature();
+            if (!unmounted) renderTemperatureControl();
         }
-        const value = parseTemperatureValue(tempInput.value);
-        if (!String(tempInput.value || '').trim() || !Number.isFinite(value)
-            || value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) {
+        const value = tempScope === 'question' && questionTemperature !== null
+            ? questionTemperature
+            : currentSessionTemperature();
+        if (!Number.isFinite(value) || value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) {
             toast('Температура LLM должна быть числом от 0 до 2', 'err');
             tempInput.focus();
             return null;
@@ -460,7 +538,13 @@ export async function mountAsk(root) {
             responses[mode] = null;
             historyVersions[mode]++;
             loadedModes[mode] = true;
-            if (mode === activeMode) syncGlobals();
+            clearStoredSessionTemperature(mode);
+            if (mode === activeMode) {
+                tempScope = 'session';
+                questionTemperature = null;
+                syncGlobals();
+                renderTemperatureControl();
+            }
             q.focus();
         } catch (e) {
             errorMessage = e.message || 'Не удалось очистить контекст диалога';
@@ -490,6 +574,9 @@ export async function mountAsk(root) {
         micBtn.disabled = !hasRecorder || busy || clearing || micStarting;
         freeToggle.disabled = busy || clearing || recording || micStarting;
         tempInput.disabled = busy || clearing || recording || micStarting;
+        tempScopeBtns.forEach((scopeBtn) => {
+            scopeBtn.disabled = busy || clearing || recording || micStarting;
+        });
         if (!busy && !clearing && !recording && !micStarting) {
             btn.textContent = idleLabel();
         }
@@ -561,6 +648,7 @@ export async function mountAsk(root) {
             const answer = res.answer || '';
             responses[requestMode] = res;
             addTurn(requestMode, recognized, answer);
+            consumeQuestionTemperature();
             q.value = '';
             finishBusy();
             render();
@@ -592,6 +680,7 @@ export async function mountAsk(root) {
             const answer = res.answer || '';
             responses[requestMode] = res;
             addTurn(requestMode, transcript, answer);
+            consumeQuestionTemperature();
             q.value = transcript;
             finishBusy();
             render();
@@ -810,7 +899,7 @@ function parseTemperatureValue(raw) {
 
 function formatTemperature(value) {
     const number = Number(value);
-    return Number.isFinite(number) ? String(number) : '';
+    return Number.isFinite(number) ? number.toFixed(2) : '';
 }
 
 function plural(count, forms) {

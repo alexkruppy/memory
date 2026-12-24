@@ -382,6 +382,108 @@ label { display: block; font-size: 12.5px; font-weight: 600; margin: 0 0 6px; co
 .check { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 500; color: #c5d7ee; }
 .check input { width: 17px; height: 17px; accent-color: var(--brand); cursor: pointer; }
 
+/* Temperature slider */
+.temp-field { min-width: 250px; max-width: 310px; margin: 0; }
+.temp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
+.temp-head label { margin: 0; }
+.temp-val {
+    color: var(--brand);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.temp-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+    accent-color: var(--brand);
+}
+.temp-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--brand) 0, var(--brand-2) var(--pct, 15%), rgba(0, 229, 255, .16) var(--pct, 15%));
+    box-shadow: inset 0 0 0 1px rgba(0, 229, 255, .14);
+}
+.temp-range::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(0, 229, 255, .16);
+    box-shadow: inset 0 0 0 1px rgba(0, 229, 255, .14);
+}
+.temp-range::-moz-range-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--brand), var(--brand-2));
+}
+.temp-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border-radius: 50%;
+    border: 2px solid #06101f;
+    background: linear-gradient(135deg, #9ff8ff, var(--brand));
+    box-shadow: 0 0 0 1px rgba(0, 229, 255, .5), 0 0 12px rgba(0, 229, 255, .45);
+    cursor: pointer;
+    transition: transform .12s, box-shadow .12s;
+}
+.temp-range::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid #06101f;
+    background: linear-gradient(135deg, #9ff8ff, var(--brand));
+    box-shadow: 0 0 0 1px rgba(0, 229, 255, .5), 0 0 12px rgba(0, 229, 255, .45);
+    cursor: pointer;
+}
+.temp-range:hover::-webkit-slider-thumb { transform: scale(1.08); }
+.temp-range:focus-visible { outline: none; }
+.temp-range:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px rgba(0, 229, 255, .28), 0 0 14px rgba(0, 229, 255, .55);
+}
+.temp-range:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 3px rgba(0, 229, 255, .28), 0 0 14px rgba(0, 229, 255, .55);
+}
+.temp-range:disabled { opacity: .5; cursor: not-allowed; }
+.temp-range:disabled::-webkit-slider-thumb { cursor: not-allowed; }
+.temp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.temp-scope {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid rgba(0, 229, 255, .18);
+    border-radius: 8px;
+    background: rgba(5, 10, 24, .62);
+}
+.temp-scope-btn {
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    padding: 3px 9px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: color .16s, background .16s, border-color .16s;
+}
+.temp-scope-btn:hover:not(:disabled) { color: var(--ink); background: rgba(255, 255, 255, .04); }
+.temp-scope-btn.active {
+    color: #ecfdff;
+    background: linear-gradient(100deg, rgba(0, 229, 255, .16), rgba(124, 77, 255, .18));
+    border-color: rgba(0, 229, 255, .32);
+}
+.temp-scope-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.temp-scope-btn:disabled { opacity: .5; cursor: not-allowed; }
+.temp-hint { font-size: 10.5px; color: #7f99bb; white-space: nowrap; }
+
 /* ---------- Buttons ---------- */
 .btn {
     display: inline-flex; align-items: center; gap: 8px; justify-content: center;
