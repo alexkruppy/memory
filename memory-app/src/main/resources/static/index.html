@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="color-scheme" content="dark"/>
+    <meta name="theme-color" content="#050814"/>
+    <title>TAIMGEN — корпоративная память</title>
+    <script>
+        // Браузер разрешает микрофон только в secure context (HTTPS или localhost).
+        // Автоматически уводим LAN-пользователей с http://host:8080 на HTTPS-прокси Caddy.
+        (function () {
+            if (window.isSecureContext || location.protocol !== 'http:') return;
+            var host = location.hostname;
+            if (!host || host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return;
+            location.replace('https://' + host + location.pathname + location.search + location.hash);
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com"/>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+    <link rel="icon" href="/assets/favicon.ico" sizes="any"/>
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg"/>
+    <link rel="stylesheet" href="/css/app.css"/>
+</head>
+<body>
+<div id="app" class="app-boot">
+    <div class="boot">
+        <img src="/assets/logo.webp" alt="TAIMGEN" width="74" height="50"/>
+        <div class="spinner"></div>
+        <p>Загрузка TAIMGEN…</p>
+    </div>
+</div>
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

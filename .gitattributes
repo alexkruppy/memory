@@ -1,0 +1,8 @@
+# Normalise line endings so Linux/Docker targets always get LF,
+# regardless of the Windows checkout setting (core.autocrlf).
+*.sh       text eol=lf
+Dockerfile text eol=lf
+*.yml      text eol=lf
+
+# Fonts embedded in the jar must not be line-ending-converted.
+*.ttf      binary

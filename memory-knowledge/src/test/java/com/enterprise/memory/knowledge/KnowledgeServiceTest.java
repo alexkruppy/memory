@@ -1,0 +1,174 @@
+package com.enterprise.memory.knowledge;
+
+import com.enterprise.memory.ai.AiInterpreter;
+import com.enterprise.memory.ai.deterministic.DeterministicEmbeddingAdapter;
+import com.enterprise.memory.ai.deterministic.DeterministicLlmClient;
+import com.enterprise.memory.ai.parse.AiOutputParser;
+import com.enterprise.memory.ai.parse.JsonSchemaValidator;
+import com.enterprise.memory.ai.prompt.PromptLibrary;
+import com.enterprise.memory.ai.resilience.RetryExecutor;
+import com.enterprise.memory.ai.validation.KnowledgeValidator;
+import com.enterprise.memory.domain.model.FactKind;
+import com.enterprise.memory.domain.model.NormalizedContent;
+import com.enterprise.memory.domain.model.RelationKind;
+import com.enterprise.memory.domain.model.SourceType;
+import com.enterprise.memory.domain.port.GraphPort;
+import com.enterprise.memory.domain.port.KnowledgeRepository;
+import com.enterprise.memory.domain.port.VectorIndexPort;
+import com.enterprise.memory.domain.retrieval.RetrievalItemType;
+import com.enterprise.memory.store.inmemory.InMemoryGraph;
+import com.enterprise.memory.store.inmemory.InMemoryKnowledgeRepository;
+import com.enterprise.memory.store.inmemory.InMemoryVectorIndex;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class KnowledgeServiceTest {
+
+    private static final String CONTRACT = """
+            Договор № 45-2024 между ООО «Ромашка» и ООО «Вектор».
+            ООО «Ромашка», в лице генерального директора Иванова Ивана Петровича, обязуется оплатить
+            150 000 рублей не позднее 30.06.2024.
+            Иванов Иван Петрович действует на основании Устава.
+            Срок оказания услуг — 30 календарных дней с даты подписания.
+            """;
+
+    private KnowledgeRepository knowledge;
+    private InMemoryGraph graph;
+    private InMemoryVectorIndex vectors;
+    private KnowledgeService service;
+    private RetryExecutor retry;
+
+    @BeforeEach
+    void setUp() {
+        knowledge = new InMemoryKnowledgeRepository();
+        graph = new InMemoryGraph();
+        vectors = new InMemoryVectorIndex();
+        retry = new RetryExecutor(2, Duration.ZERO, 1.0, Duration.ofSeconds(5));
+        AiInterpreter interpreter = new AiInterpreter(
+                new DeterministicLlmClient(),
+                new PromptLibrary(),
+                new AiOutputParser(new JsonSchemaValidator()),
+                new KnowledgeValidator(),
+                retry);
+        service = new KnowledgeService(interpreter, knowledge, graph, vectors,
+                new DeterministicEmbeddingAdapter(64));
+    }
+
+    @AfterEach
+    void tearDown() {
+        retry.close();
+    }
+
+    private NormalizedContent content() {
+        return new NormalizedContent("c1", "t1", "src-1", SourceType.DOCUMENT, "Договор 45-2024",
+                CONTRACT, "ru", java.time.Instant.parse("2026-01-01T00:00:00Z"), Map.of("department", "legal"),
+                List.of());
+    }
+
+    @Test
+    @DisplayName("process: извлечение, сохранение и индексация одного прохода")
+    void processesEndToEnd() {
+        KnowledgeService.KnowledgeResult result = service.process("t1", content());
+
+        assertThat(result.persisted().entities()).isGreaterThanOrEqualTo(4);
+        assertThat(result.persisted().facts()).isGreaterThanOrEqualTo(4);
+        assertThat(result.persisted().relations()).isGreaterThanOrEqualTo(2);
+        assertThat(result.indexed().items()).isPositive();
+
+        // знания доступны в хранилище
+        assertThat(knowledge.countEntities("t1")).isEqualTo(result.persisted().entities());
+        assertThat(knowledge.countFacts("t1")).isEqualTo(result.persisted().facts());
+        assertThat(knowledge.findAllRelations("t1", 50)).hasSize(result.persisted().relations());
+    }
+
+    @Test
+    @DisplayName("Граф знает сущностей и связи: соседи с глубиной")
+    void graphSynced() {
+        service.process("t1", content());
+
+        var romashka = knowledge.findEntityByCanonicalName("t1", "ООО «Ромашка»");
+        var vector = knowledge.findEntityByCanonicalName("t1", "ООО «Вектор»");
+        assertThat(romashka).isPresent();
+        assertThat(vector).isPresent();
+
+        List<String> neighbors = graph.neighbors("t1", romashka.get().id(), 2);
+        assertThat(neighbors).contains(vector.get().id());
+        assertThat(graph.countRelations("t1")).isGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("Векторный индекс заполнен фактами и сущностями")
+    void vectorsIndexed() {
+        service.process("t1", content());
+        float[] query = new com.enterprise.memory.ai.deterministic.DeterministicEmbeddingAdapter(64)
+                .embed("Ромашка оплатит 150 000 рублей");
+        List<VectorIndexPort.VectorHit> hits = vectors.search("t1", query, 10,
+                Set.of(RetrievalItemType.values()));
+        assertThat(hits).isNotEmpty();
+        assertThat(hits.get(0).score()).isGreaterThan(0.0);
+    }
+
+    @Test
+    @DisplayName("Повторная обработка того же источника идемпотентна по количеству сущностей")
+    void reprocessingIsIdempotent() {
+        service.process("t1", content());
+        long entitiesAfterFirst = knowledge.countEntities("t1");
+        long factsAfterFirst = knowledge.countFacts("t1");
+
+        service.process("t1", content());
+
+        assertThat(knowledge.countEntities("t1")).isEqualTo(entitiesAfterFirst);
+        assertThat(knowledge.countFacts("t1")).isLessThanOrEqualTo(factsAfterFirst + 1);
+    }
+
+    @Test
+    @DisplayName("Факты сохраняются с доказательствами, ссылающимися на источник")
+    void factsHaveEvidence() {
+        service.process("t1", content());
+
+        var facts = knowledge.findAllFacts("t1", 100);
+        assertThat(facts).isNotEmpty();
+        assertThat(facts).allSatisfy(f -> {
+            assertThat(f.sourceId()).isEqualTo("src-1");
+            assertThat(f.evidence()).singleElement().satisfies(e -> {
+                assertThat(e.sourceId()).isEqualTo("src-1");
+                assertThat(e.contentId()).isEqualTo("c1");
+            });
+        });
+        assertThat(facts).anyMatch(f -> f.kind() == FactKind.AMOUNT && f.objectText().contains("150"));
+        assertThat(facts).anyMatch(f -> f.kind() == FactKind.DEADLINE);
+    }
+
+    @Test
+    @DisplayName("Связи между организациями и договором сохраняются как PARTY_TO")
+    void relationsPersisted() {
+        service.process("t1", content());
+        var relations = knowledge.findAllRelations("t1", 50);
+        assertThat(relations).anyMatch(r -> r.kind() == RelationKind.PARTY_TO);
+        assertThat(relations).anyMatch(r -> r.kind() == RelationKind.WORKS_FOR
+                || r.kind() == RelationKind.REPRESENTS);
+    }
+
+    @Test
+    @DisplayName("persist и index работают как отдельные шаги с одним извлечённым payload")
+    void separatePersistAndIndexSteps() {
+        NormalizedContent c = content();
+        KnowledgeValidator.ValidatedExtraction extraction = service.extract(c);
+        KnowledgeService.PersistedResult persisted = service.persist("t1", c, extraction);
+        KnowledgeService.IndexResult indexed = service.index("t1", c, extraction);
+
+        assertThat(persisted.entities()).isEqualTo(knowledge.countEntities("t1"));
+        assertThat(indexed.items()).isPositive();
+        assertThat(vectors.search("t1", new com.enterprise.memory.ai.deterministic.DeterministicEmbeddingAdapter(64)
+                .embed("срок 30 дней"), 5, Set.of(RetrievalItemType.FACT))).isNotEmpty();
+    }
+}

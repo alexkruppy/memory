@@ -1,0 +1,203 @@
+﻿# Production-стек Enterprise Memory: PostgreSQL + pgvector, Neo4j и приложение.
+#
+# Запуск:   cp deploy/.env.example .env   (или задать переменные в окружении)
+#           docker compose up -d --build
+# Проверка: docker compose ps
+#           curl http://localhost:8080/actuator/health
+#
+# Переменные берутся из .env / окружения (см. deploy/.env.example).
+
+services:
+
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: memory-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-memory}
+      POSTGRES_USER: ${POSTGRES_USER:-memory}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-memory}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-memory} -d ${POSTGRES_DB:-memory}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  graph:
+    image: neo4j:5-community
+    container_name: memory-neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: ${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-changeme-neo4j}
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 24
+      start_period: 30s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: memory-app:${TAG:-latest}
+    container_name: memory-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      graph:
+        condition: service_healthy
+      tts:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      MEMORY_GRAPH: neo4j
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-memory}
+      DB_USER: ${POSTGRES_USER:-memory}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-memory}
+      NEO4J_URI: bolt://graph:7687
+      NEO4J_USERNAME: ${NEO4J_USERNAME:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-changeme-neo4j}
+      # Продакшен-ключи API и тенанты задаются в .env; значения по умолчанию — для локальной проверки.
+      API_KEY_ADMIN: ${API_KEY_ADMIN:-dev-key}
+      API_KEY_DEMO: ${API_KEY_DEMO:-demo-key}
+      TENANT_ADMIN: ${TENANT_ADMIN:-t1}
+      TENANT_DEMO: ${TENANT_DEMO:-demo}
+      # Реальные провайдеры AI:
+      #   OpenAI/совместимый API: SPRING_PROFILES_ACTIVE=docker,openscale
+      #   OpenAI:                 SPRING_PROFILES_ACTIVE=docker,openai
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-none}
+      OPENAI_TEMPERATURE: ${OPENAI_TEMPERATURE:-0.1}
+      OPENAI_MAX_TOKENS: ${OPENAI_MAX_TOKENS:-8192}
+      # OpenScale за Cloudflare: фиксируем IPv4 edge, чтобы Java-клиент не попадал
+      # на зависающий edge/IPv6 при отправке gzip-запроса с большим контекстом.
+      OPENAI_GZIP_REQUEST: ${OPENAI_GZIP_REQUEST:-true}
+      OPENAI_CONNECT_TIMEOUT_MS: ${OPENAI_CONNECT_TIMEOUT_MS:-10000}
+      # Одна попытка на уровне HTTP-клиента: повторы делает RetryExecutor
+      # (иначе таймауты перемножаются и запросы копятся в OpenScale).
+      OPENAI_REQUEST_TIMEOUT_MS: ${OPENAI_REQUEST_TIMEOUT_MS:-40000}
+      OPENAI_MAX_ATTEMPTS: ${OPENAI_MAX_ATTEMPTS:-1}
+      # GigaChat (Sber): MEMORY_AI_PROVIDER=gigachat включает реальную LLM.
+      MEMORY_AI_PROVIDER: ${MEMORY_AI_PROVIDER:-deterministic}
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      # Веб-интерфейс: JWT-секрет и пользователь по умолчанию (создаётся один раз, если база пуста).
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-please-32-bytes-min}
+      JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-720}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Администратор}
+      # Распознавание речи: локальный Whisper (контейнер whisper).
+      MEMORY_AI_STT_PROVIDER: ${MEMORY_AI_STT_PROVIDER:-whisper-http}
+      WHISPER_BASE_URL: http://whisper:8000
+      WHISPER_MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-ru}
+      # Первый вызов Whisper загружает модель (~40-60 с), поэтому таймаут с запасом.
+      MEMORY_AI_STT_TIMEOUT_MS: ${MEMORY_AI_STT_TIMEOUT_MS:-300000}
+      # Синтез речи: локальный Silero TTS (контейнер tts, русский v4_ru).
+      MEMORY_AI_TTS_PROVIDER: ${MEMORY_AI_TTS_PROVIDER:-silero-http}
+      SILERO_TTS_BASE_URL: ${SILERO_TTS_BASE_URL:-http://tts:8000}
+      SILERO_TTS_MODEL: ${SILERO_TTS_MODEL:-v4_ru}
+      SILERO_TTS_VOICE: ${SILERO_TTS_VOICE:-baya}
+      SILERO_TTS_SAMPLE_RATE: ${SILERO_TTS_SAMPLE_RATE:-48000}
+      MEMORY_AI_TTS_TIMEOUT_MS: ${MEMORY_AI_TTS_TIMEOUT_MS:-180000}
+      # Настройки чанкинга (меняются через .env / окружение без пересборки).
+      CHUNK_TEXT_MAX_CHARS: ${CHUNK_TEXT_MAX_CHARS:-1200}
+      CHUNK_TEXT_MIN_CHARS: ${CHUNK_TEXT_MIN_CHARS:-200}
+      CHUNK_TEXT_OVERLAP_CHARS: ${CHUNK_TEXT_OVERLAP_CHARS:-150}
+      CHUNK_AUDIO_MAX_SECONDS: ${CHUNK_AUDIO_MAX_SECONDS:-60}
+      CHUNK_AUDIO_MAX_CHARS: ${CHUNK_AUDIO_MAX_CHARS:-1200}
+      CHUNK_AUDIO_OVERLAP_SECONDS: ${CHUNK_AUDIO_OVERLAP_SECONDS:-5}
+      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m -Djava.net.preferIPv4Stack=true}
+    extra_hosts:
+      # Адрес Cloudflare-края OpenScale для стабильного HTTPS из контейнера.
+      # При смене IP можно переопределить через OPENSCALE_HOST_IP в .env.
+      - "api.openscale.so:${OPENSCALE_HOST_IP:-104.21.58.189}"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # HTTPS-прокси для браузерного микрофона: getUserMedia работает только в secure context.
+  # Caddy с внутренним CA выпускает самоподписанный сертификат для IP сервера.
+  proxy:
+    image: caddy:2-alpine
+    container_name: memory-proxy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "443:443"
+      - "8443:443"
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+
+  # Локальный синтез речи Silero TTS (русский, CPU). Приложение обращается
+  # по http://tts:8000, снаружи порт не публикуется.
+  tts:
+    build:
+      context: ./deploy/silero-tts
+      dockerfile: Dockerfile
+    image: memory-silero-tts:${TAG:-latest}
+    container_name: memory-tts
+    restart: unless-stopped
+    environment:
+      SILERO_TTS_MODEL: ${SILERO_TTS_MODEL:-v4_ru}
+      SILERO_TTS_VOICE: ${SILERO_TTS_VOICE:-baya}
+      SILERO_TTS_SAMPLE_RATE: ${SILERO_TTS_SAMPLE_RATE:-48000}
+      SILERO_TTS_MAX_CHARS: ${SILERO_TTS_MAX_CHARS:-6000}
+      SILERO_TTS_THREADS: ${SILERO_TTS_THREADS:-4}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+
+  # Локальное распознавание речи (Whisper) с OpenAI-совместимым API: /v1/audio/transcriptions.
+  # Приложение обращается к нему по http://whisper:8000. Первый запуск скачивает модель.
+  whisper:
+    image: fedirz/faster-whisper-server:latest-cpu
+    container_name: memory-whisper
+    restart: unless-stopped
+    environment:
+      WHISPER__MODEL: ${WHISPER_MODEL:-Systran/faster-whisper-small}
+      WHISPER__COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      HF_HOME: /cache
+    ports:
+      - "8000:8000"
+    volumes:
+      - whispercache:/cache
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+
+volumes:
+  pgdata:
+  neo4jdata:
+  whispercache:
+  caddydata:

@@ -1,0 +1,135 @@
+spring:
+  application:
+    name: memory
+  profiles:
+    active: local
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/common
+  jackson:
+    default-property-inclusion: non_null
+  ai:
+    # Провайдеры Spring AI отключены в локальном детерминированном режиме;
+    # включаются профилями openai/ollama. Ключ по умолчанию — заглушка, чтобы
+    # авто-конфигурации OpenAI не падали на старте без ключа.
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    chat:
+      enabled: false
+    embedding:
+      enabled: false
+    image:
+      enabled: false
+    moderation:
+      enabled: false
+    audio:
+      speech:
+        enabled: false
+      transcription:
+        enabled: false
+    openai:
+      api-key: ${OPENAI_API_KEY:local-dummy-key-for-offline-mode}
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  health:
+    neo4j:
+      enabled: false   # в местном (memory) режиме Neo4j нет; включается профилем docker
+
+memory:
+  store:
+    mode: memory      # memory | postgres
+    vector: memory    # memory | pgvector
+    graph: memory     # memory | neo4j
+  ai:
+    provider: ${MEMORY_AI_PROVIDER:deterministic}   # deterministic | openai | ollama | gigachat
+    model: gpt-4o-mini
+    gigachat:
+      auth-url: ${GIGACHAT_AUTH_URL:https://ngw.devices.sberbank.ru:9443/api/v2/oauth}
+      base-url: ${GIGACHAT_BASE_URL:https://gigachat.devices.sberbank.ru/api/v1}
+      credentials: ${GIGACHAT_CREDENTIALS:}
+      scope: ${GIGACHAT_SCOPE:GIGACHAT_API_PERS}
+      model: ${GIGACHAT_MODEL:GigaChat-2}
+      temperature: ${GIGACHAT_TEMPERATURE:-1}
+      max-tokens: ${GIGACHAT_MAX_TOKENS:0}
+      connect-timeout-ms: ${GIGACHAT_CONNECT_TIMEOUT_MS:10000}
+      request-timeout-ms: ${GIGACHAT_REQUEST_TIMEOUT_MS:60000}
+      insecure-tls: ${GIGACHAT_INSECURE_TLS:false}
+    embedding:
+      provider: deterministic # deterministic | spring-ai
+      dimensions: 384
+    stt:
+      provider: ${MEMORY_AI_STT_PROVIDER:fixture}   # fixture | spring-ai | whisper-http
+      model: ${WHISPER_MODEL:whisper-1}
+      base-url: ${WHISPER_BASE_URL:http://localhost:8000}
+      language: ${WHISPER_LANGUAGE:ru}
+      api-key: ${WHISPER_API_KEY:}
+      timeout-ms: ${MEMORY_AI_STT_TIMEOUT_MS:300000}
+    tts:
+      provider: ${MEMORY_AI_TTS_PROVIDER:fixture}   # fixture | silero-http
+      model: ${SILERO_TTS_MODEL:v4_ru}
+      base-url: ${SILERO_TTS_BASE_URL:http://localhost:9000}
+      voice: ${SILERO_TTS_VOICE:baya}
+      sample-rate: ${SILERO_TTS_SAMPLE_RATE:48000}
+      timeout-ms: ${MEMORY_AI_TTS_TIMEOUT_MS:180000}
+    retry:
+      max-attempts: 3
+      backoff-ms: 200
+      multiplier: 2.0
+    timeout-ms: 60000
+  security:
+    api-keys:
+      - key: ${API_KEY_ADMIN:dev-key}
+        tenant: ${TENANT_ADMIN:t1}
+        actor: api-admin
+      - key: ${API_KEY_DEMO:demo-key}
+        tenant: ${TENANT_DEMO:demo}
+        actor: api-demo
+  auth:
+    # Секрет подписи JWT (обязательно сменить в продакшене, >= 16 символов).
+    jwt-secret: ${JWT_SECRET:dev-secret-change-me-please-32-bytes-min}
+    jwt-ttl-minutes: ${JWT_TTL_MINUTES:720}
+    # Пользователь по умолчанию создаётся только если таблица пользователей пуста.
+    bootstrap:
+      username: ${ADMIN_USERNAME:admin}
+      password: ${ADMIN_PASSWORD:admin123}
+      tenant: ${TENANT_ADMIN:t1}
+      display-name: ${ADMIN_DISPLAY_NAME:Администратор}
+  ingest:
+    # Путь к ffmpeg (в Docker-образе установлен) для извлечения аудио из видео.
+    ffmpeg-path: ${FFMPEG_PATH:ffmpeg}
+    ffmpeg-timeout-ms: ${FFMPEG_TIMEOUT_MS:180000}
+    chunk:
+      # Размер чанков можно менять через окружение без пересборки.
+      text-max-chars: ${CHUNK_TEXT_MAX_CHARS:1200}
+      text-min-chars: ${CHUNK_TEXT_MIN_CHARS:200}
+      text-overlap-chars: ${CHUNK_TEXT_OVERLAP_CHARS:150}
+      audio-max-seconds: ${CHUNK_AUDIO_MAX_SECONDS:60}
+      audio-max-chars: ${CHUNK_AUDIO_MAX_CHARS:1200}
+      audio-overlap-seconds: ${CHUNK_AUDIO_OVERLAP_SECONDS:5}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+logging:
+  level:
+    com.enterprise.memory: INFO

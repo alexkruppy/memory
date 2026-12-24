@@ -1,0 +1,21 @@
+# OpenScale (OpenAI-совместимый API) для чат-модели.
+# Активируется вместе с docker: SPRING_PROFILES_ACTIVE=docker,openscale
+# Ключ и URL задаются через окружение / .env и не коммитятся в репозиторий.
+memory:
+  ai:
+    provider: openscale
+    model: ${OPENAI_MODEL:deepseek/deepseek-v4.1-flash}
+    openscale:
+      base-url: ${OPENAI_BASE_URL:https://api.openscale.so/v1}
+      api-key: ${OPENAI_API_KEY:}
+      model: ${OPENAI_MODEL:deepseek/deepseek-v4.1-flash}
+      reasoning-effort: ${OPENAI_REASONING_EFFORT:none}
+      temperature: ${OPENAI_TEMPERATURE:0.1}
+      max-tokens: ${OPENAI_MAX_TOKENS:8192}
+      connect-timeout-ms: ${OPENAI_CONNECT_TIMEOUT_MS:10000}
+      request-timeout-ms: ${OPENAI_REQUEST_TIMEOUT_MS:40000}
+      gzip-request: ${OPENAI_GZIP_REQUEST:true}
+      max-attempts: ${OPENAI_MAX_ATTEMPTS:1}
+    embedding:
+      provider: deterministic
+      dimensions: 384
