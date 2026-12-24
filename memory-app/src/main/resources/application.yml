@@ -60,6 +60,9 @@ memory:
   ai:
     provider: ${MEMORY_AI_PROVIDER:deterministic}   # deterministic | openai | ollama | gigachat
     model: gpt-4o-mini
+    answer:
+      # Температура ответов LLM (0.0–2.0); пусто — значение из промпта.
+      temperature: ${MEMORY_AI_ANSWER_TEMPERATURE:}
     gigachat:
       auth-url: ${GIGACHAT_AUTH_URL:https://ngw.devices.sberbank.ru:9443/api/v2/oauth}
       base-url: ${GIGACHAT_BASE_URL:https://gigachat.devices.sberbank.ru/api/v1}

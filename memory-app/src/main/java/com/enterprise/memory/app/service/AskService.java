@@ -11,6 +11,7 @@ import com.enterprise.memory.domain.support.TextSupport;
 import com.enterprise.memory.retrieval.HybridRetrievalService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -92,11 +93,21 @@ public class AskService {
     private final HybridRetrievalService retrieval;
     private final LlmPort llm;
     private final PromptLibrary prompts;
+    private final AnswerTemperatureSettings temperatureSettings;
 
     public AskService(HybridRetrievalService retrieval, LlmPort llm, PromptLibrary prompts) {
+        this(retrieval, llm, prompts, new AnswerTemperatureSettings((Double) null));
+    }
+
+    @Autowired
+    public AskService(HybridRetrievalService retrieval, LlmPort llm, PromptLibrary prompts,
+                      AnswerTemperatureSettings temperatureSettings) {
         this.retrieval = retrieval;
         this.llm = llm;
         this.prompts = prompts;
+        this.temperatureSettings = temperatureSettings == null
+                ? new AnswerTemperatureSettings((Double) null)
+                : temperatureSettings;
     }
 
     public AskResponse ask(String tenantId, String question, int topK) {
@@ -109,6 +120,16 @@ public class AskService {
 
     public AskResponse ask(String tenantId, String question, int topK, boolean freeStyle,
                            List<LlmPort.ChatMessage> history) {
+        return ask(tenantId, question, topK, freeStyle, history, null);
+    }
+
+    /**
+     * Ответ на вопрос с необязательной температурой LLM. Если температура не
+     * передана, используется общая настройка сервера, а затем значение промпта.
+     */
+    public AskResponse ask(String tenantId, String question, int topK, boolean freeStyle,
+                           List<LlmPort.ChatMessage> history, Double requestedTemperature) {
+        temperatureSettings.validateRequested(requestedTemperature);
         String cleanQuestion = question == null ? "" : question.strip();
         int limit = topK <= 0 ? 8 : Math.min(topK, 20);
         List<LlmPort.ChatMessage> dialogue = sanitizeHistory(history);
@@ -116,13 +137,15 @@ public class AskService {
         boolean smallTalk = isSmallTalk(cleanQuestion);
         if (freeStyle || smallTalk) {
             return freeStyleAnswer(cleanQuestion, limit,
-                    freeStyle ? "requested" : "smalltalk", smallTalk, dialogue);
+                    freeStyle ? "requested" : "smalltalk", smallTalk, dialogue, requestedTemperature);
         }
 
         RetrievalQuery query = new RetrievalQuery(cleanQuestion, limit, Set.of(), null, true, 2, Set.of());
         RetrievalResult result = retrieval.search(tenantId, query);
         List<RetrievedItem> items = result.items();
         if (items.isEmpty()) {
+            double temperature = temperatureSettings.resolve(requestedTemperature,
+                    prompts.get("answer-with-citations").temperature());
             Map<String, Object> diagnostics = new LinkedHashMap<>();
             diagnostics.put("mode", "memory");
             diagnostics.put("retrieved", 0);
@@ -130,6 +153,7 @@ public class AskService {
             diagnostics.put("citations", 0);
             diagnostics.put("fallback", true);
             diagnostics.put("historyMessages", dialogue.size());
+            diagnostics.put("temperature", temperature);
             return new AskResponse(cleanQuestion, NO_MEMORY_ANSWER,
                     llm.modelId(), llm.deterministic(), List.of(), diagnostics);
         }
@@ -163,6 +187,8 @@ public class AskService {
             context.append(truncate(snippet, 1200));
         }
 
+        PromptTemplate template = prompts.get("answer-with-citations");
+        double temperature = temperatureSettings.resolve(requestedTemperature, template.temperature());
         String answer;
         String model;
         boolean deterministic;
@@ -174,13 +200,12 @@ public class AskService {
             fallback = true;
         } else {
             try {
-                PromptTemplate template = prompts.get("answer-with-citations");
                 PromptTemplate.RenderedPrompt prompt = template.format(Map.of(
                         "question", cleanQuestion,
                         "context", context.toString()));
                 LlmPort.LlmResponse response = llm.complete(new LlmPort.LlmRequest(
                         prompt.id(), prompt.system(), prompt.user(),
-                        prompt.temperature(), prompt.maxTokens(), Map.of("task", "qa"), dialogue));
+                        temperature, prompt.maxTokens(), Map.of("task", "qa"), dialogue));
                 String content = response == null || response.content() == null ? "" : response.content().strip();
                 if (content.isBlank()) {
                     answer = extractiveAnswer(cleanQuestion, items);
@@ -211,12 +236,15 @@ public class AskService {
         diagnostics.put("fallback", fallback);
         diagnostics.put("historyMessages", dialogue.size());
         diagnostics.put("search", result.diagnostics());
+        diagnostics.put("temperature", temperature);
         return new AskResponse(cleanQuestion, answer, model, deterministic, citations, diagnostics);
     }
 
     /** Свободный ответ: без поиска по памяти и без цитат. */
     private AskResponse freeStyleAnswer(String question, int limit, String reason, boolean smallTalk,
-                                        List<LlmPort.ChatMessage> history) {
+                                        List<LlmPort.ChatMessage> history, Double requestedTemperature) {
+        PromptTemplate template = prompts.get("free-style");
+        double temperature = temperatureSettings.resolve(requestedTemperature, template.temperature());
         String answer;
         String model = llm.modelId();
         boolean deterministic = llm.deterministic();
@@ -227,7 +255,6 @@ public class AskService {
             fallback = true;
         } else {
             try {
-                PromptTemplate template = prompts.get("free-style");
                 String note = smallTalk
                         ? ""
                         : "Поиск по корпоративной памяти в этом режиме не выполняется. "
@@ -238,7 +265,7 @@ public class AskService {
                         "note", note));
                 LlmPort.LlmResponse response = llm.complete(new LlmPort.LlmRequest(
                         prompt.id(), prompt.system(), prompt.user(),
-                        prompt.temperature(), prompt.maxTokens(), Map.of("task", "free-answer"), history));
+                        temperature, prompt.maxTokens(), Map.of("task", "free-answer"), history));
                 String content = response == null || response.content() == null ? "" : response.content().strip();
                 if (content.isBlank()) {
                     answer = deterministicFreeAnswer(question, !smallTalk);
@@ -268,6 +295,7 @@ public class AskService {
         diagnostics.put("freeStyle", true);
         diagnostics.put("freeStyleReason", reason);
         diagnostics.put("historyMessages", history.size());
+        diagnostics.put("temperature", temperature);
         return new AskResponse(question, answer, model, deterministic, List.of(), diagnostics);
     }
 

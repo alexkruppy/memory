@@ -2,6 +2,7 @@ package com.enterprise.memory.app.service;
 
 import com.enterprise.memory.ai.prompt.PromptLibrary;
 import com.enterprise.memory.app.api.dto.AskResponse;
+import com.enterprise.memory.domain.error.MemoryException;
 import com.enterprise.memory.domain.port.LlmPort;
 import com.enterprise.memory.domain.retrieval.RetrievalItemType;
 import com.enterprise.memory.domain.retrieval.RetrievalQuery;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -217,6 +219,72 @@ class AskServiceTest {
         assertThat(sanitized).hasSize(12);
         assertThat(sanitized.get(0).content()).isEqualTo("вопрос 9");
         assertThat(sanitized.get(11).content()).isEqualTo("ответ 20");
+    }
+
+    @Test
+    @DisplayName("Явная температура запроса применяется к ответу по памяти и свободному стилю")
+    void explicitTemperatureOverridesPromptAndServerSettings() {
+        HybridRetrievalService retrieval = mock(HybridRetrievalService.class);
+        when(retrieval.search(anyString(), any(RetrievalQuery.class))).thenReturn(withOneItem());
+        StubLlm llm = new StubLlm("test-model", false, "Ответ [1].", null);
+        AskService service = new AskService(retrieval, llm, prompts, new AnswerTemperatureSettings(0.4));
+
+        AskResponse memory = service.ask("t1", "Какие условия оплаты?", 8, false, List.of(), 1.1);
+        assertThat(llm.lastRequest.temperature()).isEqualTo(1.1);
+        assertThat(memory.diagnostics()).containsEntry("temperature", 1.1);
+
+        AskResponse free = service.ask("t1", "Расскажи анекдот", 8, true, List.of(), 0.0);
+        assertThat(llm.lastRequest.temperature()).isEqualTo(0.0);
+        assertThat(free.diagnostics()).containsEntry("temperature", 0.0);
+    }
+
+    @Test
+    @DisplayName("Общая настройка температуры перекрывает значения промптов")
+    void serverTemperatureOverridesPromptDefaults() {
+        HybridRetrievalService retrieval = mock(HybridRetrievalService.class);
+        when(retrieval.search(anyString(), any(RetrievalQuery.class))).thenReturn(withOneItem());
+        StubLlm llm = new StubLlm("test-model", false, "Ответ [1].", null);
+        AskService service = new AskService(retrieval, llm, prompts, new AnswerTemperatureSettings(0.25));
+
+        AskResponse memory = service.ask("t1", "Какие условия оплаты?", 8);
+        assertThat(llm.lastRequest.temperature()).isEqualTo(0.25);
+        assertThat(memory.diagnostics()).containsEntry("temperature", 0.25);
+
+        AskResponse free = service.ask("t1", "Расскажи анекдот", 8, true);
+        assertThat(llm.lastRequest.temperature()).isEqualTo(0.25);
+        assertThat(free.diagnostics()).containsEntry("temperature", 0.25);
+    }
+
+    @Test
+    @DisplayName("Без явной настройки температуры сохраняются значения промптов")
+    void promptTemperaturesAreUsedWhenServerSettingIsEmpty() {
+        HybridRetrievalService retrieval = mock(HybridRetrievalService.class);
+        when(retrieval.search(anyString(), any(RetrievalQuery.class))).thenReturn(withOneItem());
+        StubLlm llm = new StubLlm("test-model", false, "Ответ [1].", null);
+        AskService service = new AskService(retrieval, llm, prompts);
+
+        service.ask("t1", "Какие условия оплаты?", 8);
+        assertThat(llm.lastRequest.temperature()).isEqualTo(0.3);
+
+        service.ask("t1", "Расскажи анекдот", 8, true);
+        assertThat(llm.lastRequest.temperature()).isEqualTo(0.7);
+    }
+
+    @Test
+    @DisplayName("Температура вне диапазона 0.0–2.0 отклоняется до вызова LLM")
+    void invalidTemperatureIsRejected() {
+        HybridRetrievalService retrieval = mock(HybridRetrievalService.class);
+        StubLlm llm = new StubLlm("test-model", false, "не должен вызываться", null);
+        AskService service = new AskService(retrieval, llm, prompts);
+
+        assertThatThrownBy(() -> service.ask("t1", "Привет", 8, false, List.of(), -0.1))
+                .isInstanceOf(MemoryException.class)
+                .hasMessageContaining("от 0.0 до 2.0");
+        assertThatThrownBy(() -> service.ask("t1", "Привет", 8, false, List.of(), 2.1))
+                .isInstanceOf(MemoryException.class)
+                .hasMessageContaining("от 0.0 до 2.0");
+        assertThat(llm.lastRequest).isNull();
+        verify(retrieval, never()).search(anyString(), any(RetrievalQuery.class));
     }
 
     @Test
