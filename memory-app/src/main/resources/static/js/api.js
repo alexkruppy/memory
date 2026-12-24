@@ -150,8 +150,13 @@ export const api = {
 
     ingestText: (payload) => request('/api/v1/ingest/text', { method: 'POST', body: payload }),
 
-    ask: (question, topK = 8, freeStyle = false, history = []) =>
-        request('/api/v1/ask', { method: 'POST', body: { question, topK, freeStyle, history } }),
+    ask: (question, topK = 8, freeStyle = false, history = [], temperature = null) => {
+        const body = { question, topK, freeStyle, history };
+        if (temperature !== null && temperature !== undefined && temperature !== '') {
+            body.temperature = temperature;
+        }
+        return request('/api/v1/ask', { method: 'POST', body });
+    },
 
     askHistory: (mode = 'memory') =>
         request('/api/v1/ask/history?mode=' + encodeURIComponent(mode)),
@@ -159,13 +164,16 @@ export const api = {
     clearAskHistory: (mode = 'memory') =>
         request('/api/v1/ask/history?mode=' + encodeURIComponent(mode), { method: 'DELETE' }),
 
-    askVoice: (file, topK = 8, freeStyle = false, history = []) => {
+    askVoice: (file, topK = 8, freeStyle = false, history = [], temperature = null) => {
         const fd = new FormData();
         fd.append('file', file, file.name || 'question.webm');
         fd.append('topK', String(topK));
         fd.append('freeStyle', String(!!freeStyle));
         fd.append('language', 'ru');
         if (history && history.length) fd.append('history', JSON.stringify(history));
+        if (temperature !== null && temperature !== undefined && temperature !== '') {
+            fd.append('temperature', String(temperature));
+        }
         return request('/api/v1/ask/voice', { method: 'POST', body: fd });
     },
 

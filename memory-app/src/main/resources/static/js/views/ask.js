@@ -3,6 +3,10 @@ import { esc, badge, emptyState, toast, truncate, bindFormEnter } from '../ui.js
 
 const TYPE_LABELS = { ENTITY: 'Сущность', FACT: 'Факт', RELATION: 'Связь', CONTENT: 'Материал' };
 const VOICE_KEY = 'memory.voice.auto';
+const TEMPERATURE_KEY = 'memory.ask.temperature';
+const TEMPERATURE_MIN = 0;
+const TEMPERATURE_MAX = 2;
+const FALLBACK_TEMPERATURES = { memory: 0.3, free: 0.7 };
 const MAX_UI_HISTORY = 24;
 const MAX_HISTORY_CONTENT_CHARS = 4000;
 const MAX_RECORD_SECONDS = 60;
@@ -34,6 +38,12 @@ export async function mountAsk(root) {
                         <label for="a-topk">Фрагментов (topK)</label>
                         <input class="input" id="a-topk" type="number" min="1" max="20" value="8"/>
                     </div>
+                    <div class="field" style="margin:0;max-width:190px"
+                         title="0 — точнее и стабильнее, 2 — свободнее. По умолчанию действует настройка сервера или промпта.">
+                        <label for="a-temp">Температура LLM (0–2)</label>
+                        <input class="input" id="a-temp" type="number" min="0" max="2" step="0.1"
+                               value="0.3" inputmode="decimal"/>
+                    </div>
                     <div class="voice-row">
                         <label class="check" for="a-free">
                             <input type="checkbox" id="a-free"/>
@@ -60,13 +70,15 @@ export async function mountAsk(root) {
                 На приветствия и вопросы вроде «как дела» ассистент ответит живо сам, а «Свободный стиль» включает такую беседу для любого вопроса — без поиска и цитат.
                 У обычного режима и свободного стиля отдельные сохраняемые контексты; «Новый диалог» очищает только текущий режим.
                 Голосовой вопрос распознаётся Whisper и сразу отправляется в память; сама запись вопроса в память не сохраняется.
-                Голосовые ответы синтезируются на сервере через Silero TTS и воспроизводятся в браузере.</div>
+                Голосовые ответы синтезируются на сервере через Silero TTS и воспроизводятся в браузере.
+                Температура LLM (0–2) управляет вариативностью ответа: значение из формы сохраняется в браузере.</div>
         </div>
         <div id="a-out" class="mt"></div>`;
 
     const form = root.querySelector('#a-form');
     const q = root.querySelector('#a-q');
     const topk = root.querySelector('#a-topk');
+    const tempInput = root.querySelector('#a-temp');
     const freeToggle = root.querySelector('#a-free');
     const out = root.querySelector('#a-out');
     const btn = root.querySelector('#a-go');
@@ -84,6 +96,7 @@ export async function mountAsk(root) {
         stopSpeaking();
         errorMessage = '';
         syncGlobals();
+        if (!tempTouched) applyDefaultTemperature();
         render();
         loadModeHistory(activeMode, true);
         btn.textContent = idleLabel();
@@ -114,6 +127,31 @@ export async function mountAsk(root) {
     let pending = null;
     let elapsedTimer = null;
     let unmounted = false;
+
+    let serverTemperatures = { ...FALLBACK_TEMPERATURES };
+    let tempTouched = false;
+    const storedTemperature = readStoredTemperature();
+    if (storedTemperature !== null) {
+        tempTouched = true;
+        tempInput.value = formatTemperature(storedTemperature);
+    } else {
+        tempInput.value = formatTemperature(serverTemperatures[activeMode]);
+    }
+    const metaTemperaturePromise = loadMetaTemperature();
+    tempInput.addEventListener('input', () => {
+        const value = parseTemperatureValue(tempInput.value);
+        if (!tempInput.value.trim()) {
+            tempTouched = false;
+            clearStoredTemperature();
+            return;
+        }
+        if (!Number.isFinite(value) || value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) {
+            tempTouched = true;
+            return;
+        }
+        tempTouched = true;
+        writeStoredTemperature(value);
+    });
 
     const hasMediaDevices = !!(navigator.mediaDevices
         && typeof navigator.mediaDevices.getUserMedia === 'function');
@@ -244,6 +282,65 @@ export async function mountAsk(root) {
         try {
             localStorage.setItem(VOICE_KEY, enabled ? '1' : '0');
         } catch { /* localStorage может быть недоступен */ }
+    }
+
+    function readStoredTemperature() {
+        try {
+            const raw = localStorage.getItem(TEMPERATURE_KEY);
+            if (raw === null || raw === '') return null;
+            const value = parseTemperatureValue(raw);
+            return Number.isFinite(value) && value >= TEMPERATURE_MIN && value <= TEMPERATURE_MAX ? value : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function writeStoredTemperature(value) {
+        try {
+            localStorage.setItem(TEMPERATURE_KEY, formatTemperature(value));
+        } catch { /* localStorage может быть недоступен */ }
+    }
+
+    function clearStoredTemperature() {
+        try {
+            localStorage.removeItem(TEMPERATURE_KEY);
+        } catch { /* localStorage может быть недоступен */ }
+    }
+
+    function loadMetaTemperature() {
+        return api.meta().then((meta) => {
+            if (unmounted) return;
+            const info = meta && meta.llm && meta.llm.temperature;
+            if (!info) return;
+            const memory = Number(info.memory);
+            const free = Number(info.free);
+            if (Number.isFinite(memory) && memory >= TEMPERATURE_MIN && memory <= TEMPERATURE_MAX) {
+                serverTemperatures.memory = memory;
+            }
+            if (Number.isFinite(free) && free >= TEMPERATURE_MIN && free <= TEMPERATURE_MAX) {
+                serverTemperatures.free = free;
+            }
+            if (!tempTouched) applyDefaultTemperature();
+        }).catch(() => { /* остаются значения промптов по умолчанию */ });
+    }
+
+    function applyDefaultTemperature() {
+        tempInput.value = formatTemperature(serverTemperatures[activeMode] ?? FALLBACK_TEMPERATURES.memory);
+    }
+
+    async function resolveTemperature() {
+        if (!tempTouched) {
+            await metaTemperaturePromise;
+            if (!unmounted && !tempTouched) applyDefaultTemperature();
+        }
+        const value = parseTemperatureValue(tempInput.value);
+        if (!String(tempInput.value || '').trim() || !Number.isFinite(value)
+            || value < TEMPERATURE_MIN || value > TEMPERATURE_MAX) {
+            toast('Температура LLM должна быть числом от 0 до 2', 'err');
+            tempInput.focus();
+            return null;
+        }
+        return value;
     }
 
     function setSpeaking(active) {
@@ -392,6 +489,7 @@ export async function mountAsk(root) {
         btn.disabled = busy || clearing || recording || micStarting;
         micBtn.disabled = !hasRecorder || busy || clearing || micStarting;
         freeToggle.disabled = busy || clearing || recording || micStarting;
+        tempInput.disabled = busy || clearing || recording || micStarting;
         if (!busy && !clearing && !recording && !micStarting) {
             btn.textContent = idleLabel();
         }
@@ -450,13 +548,15 @@ export async function mountAsk(root) {
             toast('Введите вопрос', 'err');
             return;
         }
+        const temperature = await resolveTemperature();
+        if (temperature === null) return;
         const limit = Number(topk.value) || 8;
         stopSpeaking();
         startBusy('text', question,
             freeStyle ? 'Готовим свободный ответ…' : 'Ищем по памяти и готовим ответ…');
         try {
             await ensureModeLoaded(requestMode);
-            const res = await api.ask(question, limit, freeStyle);
+            const res = await api.ask(question, limit, freeStyle, [], temperature);
             const recognized = String(res.question || question).trim() || question;
             const answer = res.answer || '';
             responses[requestMode] = res;
@@ -474,6 +574,12 @@ export async function mountAsk(root) {
     }
 
     async function askVoice(file) {
+        const temperature = await resolveTemperature();
+        if (temperature === null) {
+            syncControls();
+            showMicIdle();
+            return;
+        }
         const limit = Number(topk.value) || 8;
         const requestMode = modeOf(freeToggle.checked);
         const freeStyle = requestMode === 'free';
@@ -481,7 +587,7 @@ export async function mountAsk(root) {
         startBusy('voice', '', 'Распознаём речь и ищем ответ…');
         try {
             await ensureModeLoaded(requestMode);
-            const res = await api.askVoice(file, limit, freeStyle);
+            const res = await api.askVoice(file, limit, freeStyle, [], temperature);
             const transcript = String(res.question || '').trim() || 'Голосовой вопрос';
             const answer = res.answer || '';
             responses[requestMode] = res;
@@ -697,6 +803,16 @@ export async function mountAsk(root) {
     };
 }
 
+function parseTemperatureValue(raw) {
+    const text = String(raw ?? '').trim().replace(',', '.');
+    return text ? Number(text) : NaN;
+}
+
+function formatTemperature(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? String(number) : '';
+}
+
 function plural(count, forms) {
     const n = Math.abs(Number(count) || 0) % 100;
     const n1 = n % 10;
@@ -725,6 +841,7 @@ function renderLatestMeta(res, voiceSupported) {
             ${free ? badge('свободный стиль', 'brand') : badge('ответ по памяти', 'ok')}
             ${res.deterministic ? badge('детерминированный ответ', '') : badge('LLM', 'brand')}
             ${res.model ? `<span class="small muted mono">${esc(res.model)}</span>` : ''}
+            ${diag.temperature != null ? badge('t° ' + formatTemperature(diag.temperature), '') : ''}
             ${historyUsed > 0 ? badge('контекст: ' + historyUsed, '') : ''}
             ${diag.input === 'voice' ? badge('голосовой вопрос', 'audio') : ''}
             <div class="spacer"></div>

@@ -45,6 +45,7 @@ export async function mountSettings(root) {
                 <dl class="kv">
                     <dt>Приложение</dt><dd>${esc(meta.application)}</dd>
                     <dt>LLM</dt><dd><strong>${esc(meta.llm?.provider)}</strong> · ${esc(meta.llm?.model || '—')}</dd>
+                    <dt>Температура LLM</dt><dd>${esc(temperatureInfo(meta.llm?.temperature))}</dd>
                     <dt>Эмбеддинги</dt><dd><strong>${esc(meta.embedding?.model || meta.embedding?.provider)}</strong>${meta.embedding?.dimensions ? ` · ${meta.embedding.dimensions}D` : ''}</dd>
                     <dt>Речь → текст</dt><dd><strong>${esc(meta.stt?.model || meta.stt?.provider)}</strong></dd>
                     <dt>Хранилище</dt><dd>${esc(meta.store?.mode)}</dd>
@@ -65,4 +66,16 @@ export async function mountSettings(root) {
     });
 
     await loadMeta();
+}
+
+function temperatureInfo(info) {
+    if (!info) return '—';
+    const source = info.source === 'configured' ? 'общая настройка' : 'значения промптов';
+    return `${source}: память ${tempNumber(info.memory)} / свободный стиль ${tempNumber(info.free)}`
+        + ` (диапазон ${tempNumber(info.min)}–${tempNumber(info.max)})`;
+}
+
+function tempNumber(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? String(number) : '—';
 }
