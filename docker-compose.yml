@@ -81,6 +81,9 @@ services:
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-none}
       OPENAI_TEMPERATURE: ${OPENAI_TEMPERATURE:-0.1}
+      # Температура ответов LLM (0.0–2.0); пусто — значения промптов
+      # или OPENAI_TEMPERATURE для профилей openscale/openai.
+      MEMORY_AI_ANSWER_TEMPERATURE: ${MEMORY_AI_ANSWER_TEMPERATURE:-}
       OPENAI_MAX_TOKENS: ${OPENAI_MAX_TOKENS:-8192}
       # OpenScale за Cloudflare: фиксируем IPv4 edge, чтобы Java-клиент не попадал
       # на зависающий edge/IPv6 при отправке gzip-запроса с большим контекстом.

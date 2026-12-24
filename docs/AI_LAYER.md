@@ -16,6 +16,29 @@
 | Модель STT | `memory.ai.stt.model` | `whisper-1` | — |
 | Ретраи | `memory.ai.retry.max-attempts` · `.backoff-ms` · `.multiplier` | `3` · `200` · `2.0` | `RetryExecutor` |
 | Таймаут | `memory.ai.timeout-ms` | `60000` | `RetryExecutor` |
+| Температура ответов LLM | `memory.ai.answer.temperature` (env `MEMORY_AI_ANSWER_TEMPERATURE`) | `0.0`–`2.0`; пусто — промпты (`0.3` память / `0.7` свободный стиль) | `AnswerTemperatureSettings` |
+
+## Температура ответов LLM
+
+Температура применяется к ответам `/api/v1/ask` и `/api/v1/ask/voice` (включая свободный стиль и приветствия),
+но не меняет температуры промптов извлечения/договоров.
+
+Приоритет:
+
+1. поле `temperature` конкретного запроса (`/ask` JSON или multipart `/ask/voice`), допустимо `0.0`–`2.0`;
+2. `memory.ai.answer.temperature` / env `MEMORY_AI_ANSWER_TEMPERATURE` (`0.0`–`2.0`);
+3. значение `temperature` из промпта (`answer-with-citations.md` — `0.3`, `free-style.md` — `0.7`).
+
+- Для профилей `openscale` и `openai` при пустой `MEMORY_AI_ANSWER_TEMPERATURE` используется
+  `OPENAI_TEMPERATURE` (для `openscale` по умолчанию `0.1`).
+- Значения вне диапазона `0.0`–`2.0` отклоняются с `400 VALIDATION_FAILED`; некорректная
+  конфигурация `memory.ai.answer.temperature` приводит к ошибке при старте.
+- `OpenAiCompatibleLlmClient`, `GigaChatLlmClient` и `SpringAiLlmClient` получают итоговую
+  температуру через `LlmRequest.temperature`.
+- На странице «Ответы» поле «Температура LLM» сохраняется в `localStorage` и отправляется
+  с текстовым и голосовым вопросом; пустое поле возвращает серверный дефолт.
+- `GET /api/v1/meta` в `llm.temperature` возвращает `source` (`prompt`/`configured`), действующие
+  значения `memory`/`free`, `configured` (если задана) и диапазон `min`/`max`.
 
 ## Детерминированный режим
 
@@ -67,7 +90,8 @@ OPENAI_API_KEY=...                    # ключ OpenScale, только в .env
 OPENAI_BASE_URL=https://api.openscale.so/v1
 OPENAI_MODEL=deepseek/deepseek-v4.1-flash
 OPENAI_REASONING_EFFORT=none
-OPENAI_TEMPERATURE=0.1
+OPENAI_TEMPERATURE=0.1               # fallback ответов и температура клиента OpenScale
+# MEMORY_AI_ANSWER_TEMPERATURE=0.5   # явная температура ответов (приоритетнее OPENAI_TEMPERATURE)
 OPENAI_MAX_TOKENS=8192
 OPENAI_GZIP_REQUEST=true              # включено по умолчанию
 # OPENSCALE_HOST_IP=104.21.58.189      # IPv4 Cloudflare-края для docker-compose extra_hosts
@@ -117,7 +141,7 @@ java -jar memory-app-0.1.0-SNAPSHOT.jar \
 
 ## Тесты
 
-- Юнит-тесты AI-слоя (22) используют моки и детерминированные реализации. Реальные провайдеры
+- Юнит-тесты AI-слоя (43) используют моки и детерминированные реализации. Реальные провайдеры
   (OpenAI/Ollama/Whisper) в автотестах **не вызываются**: это требует ключей и сети и делало бы
   сборку невоспроизводимой. Проверка реального AI — вручную по [docs/RUNBOOK.md](RUNBOOK.md).
 - Интеграционные тесты хранилища (PostgreSQL + pgvector через Testcontainers) лежат в

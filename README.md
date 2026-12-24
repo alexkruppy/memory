@@ -66,6 +66,9 @@ API-ключи по умолчанию (`application.yml` → `memory.security.a
   (`MEMORY_AI_STT_PROVIDER=whisper-http`, `WHISPER_BASE_URL`), см. `docker-compose.yml`.
 - **Синтез речи:** локальный Silero TTS (русский `v4_ru`, голос `baya`, CPU) в сайдкаре `tts`;
   приложение вызывает `POST /api/v1/tts`, а веб-интерфейс воспроизводит полученный WAV.
+- **Температура ответов LLM:** на странице «Ответы» поле «Температура LLM» (0–2) сохраняется в браузере и передаётся в текст и голос;
+  общий дефолт — `MEMORY_AI_ANSWER_TEMPERATURE` (для `openscale`/`openai` fallback — `OPENAI_TEMPERATURE`), приоритет:
+  поле запроса → общая настройка → значение промпта. `GET /api/v1/meta` показывает действующие значения.
 
 ### Сквозной сценарий одной командой
 
@@ -120,6 +123,8 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 | GET | `/knowledge/facts/{factId}` | Факт по id |
 | GET | `/knowledge/relations?entityId=` | Связи |
 | GET | `/search?q=&topK=&types=&entityId=&graphDepth=` | Гибридный поиск |
+| POST | `/ask` · `/ask/voice` | Ответы по памяти/свободный стиль (опц. `temperature` 0–2; голос — multipart) |
+| GET/DELETE | `/ask/history?mode=memory\|free` | История и очистка контекста выбранного режима |
 | POST | `/contract/draft` | Черновик из проиндексированной памяти |
 | GET | `/contract/drafts` · `/contract/drafts/{draftId}` | История черновиков |
 | POST | `/contract/export?format=docx\|pdf\|md\|txt` | Экспорт черновика в файл (тело — черновик) |
@@ -139,6 +144,7 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 | `memory.store.vector` | `memory` | `pgvector` |
 | `memory.store.graph` | `memory` | `neo4j` (опционально) |
 | `memory.ai.provider` | `deterministic` | `gigachat` · `openai` · `openscale` · `ollama` |
+| `memory.ai.answer.temperature` | пусто (промпты: память `0.3`, свободный стиль `0.7`) | env `MEMORY_AI_ANSWER_TEMPERATURE` (fallback `OPENAI_TEMPERATURE` для `openscale`/`openai`) |
 | `memory.ai.embedding.provider` | `deterministic` | `spring-ai` |
 | `memory.ai.stt.provider` | `fixture` | `spring-ai` · `whisper-http` |
 | `memory.ai.tts.provider` | `fixture` | `silero-http` (Docker-профиль) |
@@ -155,7 +161,7 @@ docker compose up -d --build
 
 Профиль `openai` (реальные модели): `java -jar memory-app/target/memory-app-0.1.0-SNAPSHOT.jar --spring.profiles.active=openai` при `OPENAI_API_KEY=…` (подробнее в [docs/AI_LAYER.md](docs/AI_LAYER.md)).
 
-Профиль `openscale` (OpenAI-совместимый API, например `https://api.openscale.so/v1` с моделью `deepseek/deepseek-v4.1-flash`): `SPRING_PROFILES_ACTIVE=docker,openscale`, `MEMORY_AI_PROVIDER=openscale`; ключ и параметры задаются через `OPENAI_API_KEY` и `OPENAI_*` в `.env`. Клиент сжимает запросы gzip и читает ответ до закрытия JSON-объекта; в Docker профиль фиксирует IPv4-адрес Cloudflare-края через `OPENSCALE_HOST_IP` (подробнее в [docs/AI_LAYER.md](docs/AI_LAYER.md)).
+Профиль `openscale` (OpenAI-совместимый API, например `https://api.openscale.so/v1` с моделью `deepseek/deepseek-v4.1-flash`): `SPRING_PROFILES_ACTIVE=docker,openscale`, `MEMORY_AI_PROVIDER=openscale`; ключ и параметры задаются через `OPENAI_API_KEY` и `OPENAI_*` в `.env`. Клиент сжимает запросы gzip и читает ответ до закрытия JSON-объекта; в Docker профиль фиксирует IPv4-адрес Cloudflare-края через `OPENSCALE_HOST_IP`. Температура ответов задаётся через `MEMORY_AI_ANSWER_TEMPERATURE` (если не задана — `OPENAI_TEMPERATURE`), а также полем `temperature` запроса или формой «Ответы» (подробнее в [docs/AI_LAYER.md](docs/AI_LAYER.md)).
 
 ## Документация
 
@@ -167,10 +173,11 @@ docker compose up -d --build
 
 ## Качество
 
-- 155 юнит/интеграционных тестов, все зелёные офлайн; full-reactor `mvn test` — BUILD SUCCESS.
+- 168 юнит/интеграционных тестов, все зелёные офлайн; full-reactor `mvn test` — BUILD SUCCESS.
   В том числе наборы для веб-входа (`JwtServiceTest`, `AuthServiceTest`, `AuthApiIntegrationTest`),
-  Whisper-STT (`WhisperHttpSpeechToTextAdapterTest`) и Silero-TTS (`SileroHttpTextToSpeechAdapterTest`,
-  `TtsApiIntegrationTest`).
+  Whisper-STT (`WhisperHttpSpeechToTextAdapterTest`), Silero-TTS (`SileroHttpTextToSpeechAdapterTest`,
+  `TtsApiIntegrationTest`) и температуры ответов LLM (`AnswerTemperatureSettingsTest`, `AskServiceTest`,
+  `AskApiIntegrationTest`, `SpringAiLlmClientTest`).
 - Интеграционные тесты на реальном PostgreSQL + pgvector
   (`memory-app/src/test/java/.../PostgresPipelineIntegrationTest`) используют Testcontainers
   (образ `pgvector/pgvector:pg16`) и помечены тегом `integration`. Тег по умолчанию исключён
