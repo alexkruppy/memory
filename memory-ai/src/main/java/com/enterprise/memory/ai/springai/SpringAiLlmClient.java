@@ -7,6 +7,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.ChatOptions;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,10 +49,18 @@ public class SpringAiLlmClient implements LlmPort {
             }
         }
         messages.add(new UserMessage(request.userPrompt() == null ? "" : request.userPrompt()));
-        String content = chatClient.prompt()
-                .messages(messages)
-                .call()
-                .content();
+        ChatClient.ChatClientRequestSpec spec = chatClient.prompt().messages(messages);
+        if (request.temperature() != null || request.maxTokens() != null) {
+            ChatOptions.Builder<?> options = ChatOptions.builder();
+            if (request.temperature() != null) {
+                options.temperature(request.temperature());
+            }
+            if (request.maxTokens() != null) {
+                options.maxTokens(request.maxTokens());
+            }
+            spec.options(options);
+        }
+        String content = spec.call().content();
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         return new LlmResponse(content, modelId, null, null, elapsedMs, false);
     }
