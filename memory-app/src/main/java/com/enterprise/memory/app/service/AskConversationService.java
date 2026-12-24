@@ -65,12 +65,20 @@ public class AskConversationService {
      */
     public AskResponse ask(String tenantId, String actor, String question, int topK, boolean freeStyle,
                            List<LlmPort.ChatMessage> clientHistory) {
+        return ask(tenantId, actor, question, topK, freeStyle, clientHistory, null);
+    }
+
+    /**
+     * Основной сценарий вопроса с необязательной температурой ответа LLM.
+     */
+    public AskResponse ask(String tenantId, String actor, String question, int topK, boolean freeStyle,
+                           List<LlmPort.ChatMessage> clientHistory, Double temperature) {
         String mode = modeFor(freeStyle);
         List<LlmPort.ChatMessage> supplied = AskService.sanitizeHistory(clientHistory);
         boolean override = !supplied.isEmpty();
         List<LlmPort.ChatMessage> history = override ? supplied : storedHistory(tenantId, actor, mode);
 
-        AskResponse response = askService.ask(tenantId, question, topK, freeStyle, history);
+        AskResponse response = askService.ask(tenantId, question, topK, freeStyle, history, temperature);
         boolean saved = saveTurn(tenantId, actor, mode, response, override ? supplied : null);
 
         Map<String, Object> diagnostics = new LinkedHashMap<>(response.diagnostics());

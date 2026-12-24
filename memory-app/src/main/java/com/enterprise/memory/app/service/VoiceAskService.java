@@ -30,6 +30,12 @@ public class VoiceAskService {
     public AskResponse ask(String tenantId, String actor, byte[] audio, String filename, String contentType,
                            String language, int topK, boolean freeStyle,
                            List<LlmPort.ChatMessage> history) {
+        return ask(tenantId, actor, audio, filename, contentType, language, topK, freeStyle, history, null);
+    }
+
+    public AskResponse ask(String tenantId, String actor, byte[] audio, String filename, String contentType,
+                           String language, int topK, boolean freeStyle,
+                           List<LlmPort.ChatMessage> history, Double temperature) {
         if (audio == null || audio.length == 0) {
             throw new MemoryException("VALIDATION_FAILED", "Аудио не передано или пусто");
         }
@@ -45,7 +51,8 @@ public class VoiceAskService {
             throw new MemoryException("STT_EMPTY_TRANSCRIPT",
                     "Не удалось распознать речь. Повторите запись или введите вопрос текстом.");
         }
-        AskResponse response = conversations.ask(tenantId, actor, question, topK, freeStyle, history);
+        AskResponse response = conversations.ask(tenantId, actor, question, topK, freeStyle, history,
+                temperature);
         Map<String, Object> diagnostics = new LinkedHashMap<>(response.diagnostics());
         diagnostics.put("input", "voice");
         diagnostics.put("stt", transcription.provider());

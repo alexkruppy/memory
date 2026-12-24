@@ -214,4 +214,66 @@ class AskApiIntegrationTest {
                 .andExpect(jsonPath("$.diagnostics.stt").value("fixture-transcription"))
                 .andExpect(jsonPath("$.diagnostics.historyMessages").value(1));
     }
+
+    @Test
+    @DisplayName("API принимает температуру ответа и возвращает её в диагностике")
+    void temperatureIsAcceptedAndReported() throws Exception {
+        mockMvc.perform(post("/api/v1/ask")
+                        .header("X-API-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"Расскажи что-нибудь","topK":8,"freeStyle":true,"temperature":1.2}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diagnostics.temperature").value(1.2));
+    }
+
+    @Test
+    @DisplayName("Температура вне диапазона 0.0–2.0 отклоняется API")
+    void temperatureOutOfRangeIsRejected() throws Exception {
+        mockMvc.perform(post("/api/v1/ask")
+                        .header("X-API-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"Расскажи что-нибудь","topK":8,"freeStyle":true,"temperature":2.5}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        MockMultipartFile audio = new MockMultipartFile("file", "question.webm", "audio/webm",
+                "Привет".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/v1/ask/voice")
+                        .file(audio)
+                        .header("X-API-Key", KEY)
+                        .param("temperature", "-0.1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    @DisplayName("Голосовой вопрос передаёт температуру в ответ LLM")
+    void voiceQuestionAcceptsTemperature() throws Exception {
+        MockMultipartFile audio = new MockMultipartFile("file", "question.webm", "audio/webm",
+                "Привет, как дела?".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/v1/ask/voice")
+                        .file(audio)
+                        .header("X-API-Key", KEY)
+                        .param("topK", "8")
+                        .param("temperature", "0.4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.diagnostics.temperature").value(0.4));
+    }
+
+    @Test
+    @DisplayName("Метаданные сообщают диапазон и действующие температуры ответов")
+    void metaExposesAnswerTemperatureSettings() throws Exception {
+        mockMvc.perform(get("/api/v1/meta")
+                        .header("X-API-Key", KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.llm.temperature.source").value("prompt"))
+                .andExpect(jsonPath("$.llm.temperature.memory").value(0.3))
+                .andExpect(jsonPath("$.llm.temperature.free").value(0.7))
+                .andExpect(jsonPath("$.llm.temperature.min").value(0.0))
+                .andExpect(jsonPath("$.llm.temperature.max").value(2.0));
+    }
 }

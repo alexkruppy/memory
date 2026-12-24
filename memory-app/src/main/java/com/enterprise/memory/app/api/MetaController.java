@@ -1,6 +1,8 @@
 package com.enterprise.memory.app.api;
 
+import com.enterprise.memory.ai.prompt.PromptLibrary;
 import com.enterprise.memory.app.security.TenantContext;
+import com.enterprise.memory.app.service.AnswerTemperatureSettings;
 import com.enterprise.memory.domain.port.ContentRepository;
 import com.enterprise.memory.domain.port.DraftRepository;
 import com.enterprise.memory.domain.port.EmbeddingPort;
@@ -31,6 +33,8 @@ public class MetaController {
     private final ObjectProvider<SpeechToTextPort> stt;
     private final ObjectProvider<TextToSpeechPort> tts;
     private final ObjectProvider<ChunkingSettings> chunking;
+    private final PromptLibrary prompts;
+    private final AnswerTemperatureSettings answerTemperature;
 
     private final String appName;
     private final String llmProvider;
@@ -45,6 +49,7 @@ public class MetaController {
                           ObjectProvider<LlmPort> llm, ObjectProvider<EmbeddingPort> embeddings,
                           ObjectProvider<SpeechToTextPort> stt, ObjectProvider<TextToSpeechPort> tts,
                           ObjectProvider<ChunkingSettings> chunking,
+                          PromptLibrary prompts, AnswerTemperatureSettings answerTemperature,
                           @Value("${spring.application.name:memory}") String appName,
                           @Value("${memory.ai.provider:deterministic}") String llmProvider,
                           @Value("${memory.ai.embedding.provider:deterministic}") String embeddingProvider,
@@ -61,6 +66,8 @@ public class MetaController {
         this.stt = stt;
         this.tts = tts;
         this.chunking = chunking;
+        this.prompts = prompts;
+        this.answerTemperature = answerTemperature;
         this.appName = appName;
         this.llmProvider = llmProvider;
         this.embeddingProvider = embeddingProvider;
@@ -77,7 +84,7 @@ public class MetaController {
         response.put("application", appName);
         response.put("tenant", TenantContext.tenantId());
         response.put("actor", TenantContext.actor());
-        response.put("llm", provider(llmProvider, llm.getIfAvailable(), LlmPort::modelId));
+        response.put("llm", llmInfo());
         response.put("embedding", embeddingInfo());
         response.put("stt", provider(sttProvider, stt.getIfAvailable(), SpeechToTextPort::providerId));
         response.put("tts", ttsInfo());
@@ -100,6 +107,23 @@ public class MetaController {
         response.put("relations", knowledge.findAllRelations(tenantId, 100000).size());
         response.put("drafts", drafts.findAll(tenantId, 100000).size());
         return response;
+    }
+
+    private Map<String, Object> llmInfo() {
+        Map<String, Object> info = provider(llmProvider, llm.getIfAvailable(), LlmPort::modelId);
+        Map<String, Object> temperature = new LinkedHashMap<>();
+        temperature.put("source", answerTemperature.configuredExplicitly() ? "configured" : "prompt");
+        if (answerTemperature.configuredExplicitly()) {
+            temperature.put("configured", answerTemperature.configured());
+        }
+        temperature.put("memory", answerTemperature.resolve(null,
+                prompts.get("answer-with-citations").temperature()));
+        temperature.put("free", answerTemperature.resolve(null,
+                prompts.get("free-style").temperature()));
+        temperature.put("min", AnswerTemperatureSettings.MIN);
+        temperature.put("max", AnswerTemperatureSettings.MAX);
+        info.put("temperature", temperature);
+        return info;
     }
 
     private Map<String, Object> embeddingInfo() {

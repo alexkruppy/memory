@@ -49,7 +49,7 @@ public class AskController {
     public AskResponse ask(@Valid @RequestBody AskRequest request) {
         return conversations.ask(TenantContext.tenantId(), TenantContext.actor(), request.question(),
                 request.topK() == null ? 8 : request.topK(), request.freeStyleEnabled(),
-                toChatHistory(request.history()));
+                toChatHistory(request.history()), request.temperature());
     }
 
     /**
@@ -79,7 +79,8 @@ public class AskController {
                                 @RequestParam(value = "topK", required = false) Integer topK,
                                 @RequestParam(value = "freeStyle", required = false) Boolean freeStyle,
                                 @RequestParam(value = "language", required = false) String language,
-                                @RequestParam(value = "history", required = false) String history) {
+                                @RequestParam(value = "history", required = false) String history,
+                                @RequestParam(value = "temperature", required = false) Double temperature) {
         byte[] audio;
         try {
             audio = file == null ? new byte[0] : file.getBytes();
@@ -92,11 +93,14 @@ public class AskController {
                 file == null ? null : file.getOriginalFilename(),
                 file == null ? null : file.getContentType(),
                 language, topK == null ? 8 : topK, Boolean.TRUE.equals(freeStyle),
-                toChatHistory(parseHistory(history)));
+                toChatHistory(parseHistory(history)), temperature);
         Map<String, Object> auditDetails = new LinkedHashMap<>();
         auditDetails.put("stt", String.valueOf(response.diagnostics().getOrDefault("stt", "")));
         auditDetails.put("historyMessages", String.valueOf(response.diagnostics().getOrDefault("historyMessages", 0)));
         auditDetails.put("contextMode", String.valueOf(response.diagnostics().getOrDefault("contextMode", "")));
+        if (response.diagnostics().get("temperature") != null) {
+            auditDetails.put("temperature", String.valueOf(response.diagnostics().get("temperature")));
+        }
         audit.record("ASK_VOICE", "ask", null, "SUCCESS", auditDetails);
         return response;
     }
