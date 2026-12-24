@@ -81,6 +81,13 @@ memory:
       language: ${WHISPER_LANGUAGE:ru}
       api-key: ${WHISPER_API_KEY:}
       timeout-ms: ${MEMORY_AI_STT_TIMEOUT_MS:300000}
+    tts:
+      provider: ${MEMORY_AI_TTS_PROVIDER:fixture}   # fixture | silero-http
+      model: ${SILERO_TTS_MODEL:v4_ru}
+      base-url: ${SILERO_TTS_BASE_URL:http://localhost:9000}
+      voice: ${SILERO_TTS_VOICE:baya}
+      sample-rate: ${SILERO_TTS_SAMPLE_RATE:48000}
+      timeout-ms: ${MEMORY_AI_TTS_TIMEOUT_MS:180000}
     retry:
       max-attempts: 3
       backoff-ms: 200

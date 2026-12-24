@@ -77,7 +77,7 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
 }
 
 // Запрос файла: возвращает blob и имя файла из заголовка Content-Disposition.
-async function requestBlob(path, { method = 'GET', body } = {}) {
+async function requestBlob(path, { method = 'GET', body, signal } = {}) {
     const h = {};
     if (session.token) {
         h['Authorization'] = 'Bearer ' + session.token;
@@ -89,8 +89,9 @@ async function requestBlob(path, { method = 'GET', body } = {}) {
     }
     let res;
     try {
-        res = await fetch(path, { method, headers: h, body: payload });
+        res = await fetch(path, { method, headers: h, body: payload, signal });
     } catch (e) {
+        if (e && e.name === 'AbortError') throw e;
         throw new ApiError(0, 'NETWORK', 'Сеть недоступна: ' + e.message);
     }
     if (res.status === 401) {
@@ -167,6 +168,9 @@ export const api = {
         if (history && history.length) fd.append('history', JSON.stringify(history));
         return request('/api/v1/ask/voice', { method: 'POST', body: fd });
     },
+
+    // Озвучка ответа серверным Silero TTS: возвращает WAV как blob.
+    speech: (text, signal) => requestBlob('/api/v1/tts', { method: 'POST', body: { text }, signal }),
 
     search: (q, opts = {}) => {
         const p = new URLSearchParams({ q, topK: opts.topK ?? 10 });

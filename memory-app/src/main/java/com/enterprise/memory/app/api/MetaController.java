@@ -7,6 +7,7 @@ import com.enterprise.memory.domain.port.EmbeddingPort;
 import com.enterprise.memory.domain.port.KnowledgeRepository;
 import com.enterprise.memory.domain.port.LlmPort;
 import com.enterprise.memory.domain.port.SpeechToTextPort;
+import com.enterprise.memory.domain.port.TextToSpeechPort;
 import com.enterprise.memory.ingestion.ChunkingSettings;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,24 +29,27 @@ public class MetaController {
     private final ObjectProvider<LlmPort> llm;
     private final ObjectProvider<EmbeddingPort> embeddings;
     private final ObjectProvider<SpeechToTextPort> stt;
+    private final ObjectProvider<TextToSpeechPort> tts;
     private final ObjectProvider<ChunkingSettings> chunking;
 
     private final String appName;
     private final String llmProvider;
     private final String embeddingProvider;
     private final String sttProvider;
+    private final String ttsProvider;
     private final String storeMode;
     private final String vectorStore;
     private final String graphStore;
 
     public MetaController(ContentRepository contents, KnowledgeRepository knowledge, DraftRepository drafts,
                           ObjectProvider<LlmPort> llm, ObjectProvider<EmbeddingPort> embeddings,
-                          ObjectProvider<SpeechToTextPort> stt,
+                          ObjectProvider<SpeechToTextPort> stt, ObjectProvider<TextToSpeechPort> tts,
                           ObjectProvider<ChunkingSettings> chunking,
                           @Value("${spring.application.name:memory}") String appName,
                           @Value("${memory.ai.provider:deterministic}") String llmProvider,
                           @Value("${memory.ai.embedding.provider:deterministic}") String embeddingProvider,
                           @Value("${memory.ai.stt.provider:fixture}") String sttProvider,
+                          @Value("${memory.ai.tts.provider:fixture}") String ttsProvider,
                           @Value("${memory.store.mode:memory}") String storeMode,
                           @Value("${memory.store.vector:memory}") String vectorStore,
                           @Value("${memory.store.graph:memory}") String graphStore) {
@@ -55,11 +59,13 @@ public class MetaController {
         this.llm = llm;
         this.embeddings = embeddings;
         this.stt = stt;
+        this.tts = tts;
         this.chunking = chunking;
         this.appName = appName;
         this.llmProvider = llmProvider;
         this.embeddingProvider = embeddingProvider;
         this.sttProvider = sttProvider;
+        this.ttsProvider = ttsProvider;
         this.storeMode = storeMode;
         this.vectorStore = vectorStore;
         this.graphStore = graphStore;
@@ -74,6 +80,7 @@ public class MetaController {
         response.put("llm", provider(llmProvider, llm.getIfAvailable(), LlmPort::modelId));
         response.put("embedding", embeddingInfo());
         response.put("stt", provider(sttProvider, stt.getIfAvailable(), SpeechToTextPort::providerId));
+        response.put("tts", ttsInfo());
         response.put("chunking", chunking.getIfAvailable(ChunkingSettings::defaults));
         response.put("store", Map.of("mode", storeMode, "vector", vectorStore, "graph", graphStore));
         response.put("features", Map.of(
@@ -101,6 +108,15 @@ public class MetaController {
         info.put("provider", embeddingProvider);
         info.put("model", port == null ? null : port.modelId());
         info.put("dimensions", port == null ? null : port.dimensions());
+        return info;
+    }
+
+    private Map<String, Object> ttsInfo() {
+        TextToSpeechPort port = tts.getIfAvailable();
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("provider", ttsProvider);
+        info.put("model", port == null ? null : port.providerId());
+        info.put("voice", port == null ? null : port.voice());
         return info;
     }
 

@@ -56,7 +56,7 @@ docker compose up -d $BUILD_FLAG
 # Wait for health if not disabled
 if [[ -z "$HEALTHCHECK_FLAG" ]]; then
     echo "⏳ Waiting for services to become healthy..."
-    for svc in db graph app whisper; do
+    for svc in db graph app whisper tts; do
         echo -n "   $svc: "
         for i in {1..60}; do
             status=$(docker inspect --format='{{.State.Health.Status}}' "memory-${svc}" 2>/dev/null || echo "none")
@@ -84,4 +84,5 @@ echo "   API:       http://localhost:8080"
 echo "   Health:    http://localhost:8080/actuator/health"
 echo "   Swagger:   http://localhost:8080/swagger-ui.html"
 echo "   Whisper:   http://localhost:8000 (STT)"
+echo "   Silero TTS: http://tts:8000 (внутренний сервис, API: POST /api/v1/tts)"
 echo "   Neo4j UI:  http://localhost:7474 (neo4j / \$NEO4J_PASSWORD)"

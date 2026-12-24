@@ -57,6 +57,8 @@ services:
         condition: service_healthy
       graph:
         condition: service_healthy
+      tts:
+        condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
       MEMORY_GRAPH: neo4j
@@ -106,6 +108,13 @@ services:
       WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-ru}
       # Первый вызов Whisper загружает модель (~40-60 с), поэтому таймаут с запасом.
       MEMORY_AI_STT_TIMEOUT_MS: ${MEMORY_AI_STT_TIMEOUT_MS:-300000}
+      # Синтез речи: локальный Silero TTS (контейнер tts, русский v4_ru).
+      MEMORY_AI_TTS_PROVIDER: ${MEMORY_AI_TTS_PROVIDER:-silero-http}
+      SILERO_TTS_BASE_URL: ${SILERO_TTS_BASE_URL:-http://tts:8000}
+      SILERO_TTS_MODEL: ${SILERO_TTS_MODEL:-v4_ru}
+      SILERO_TTS_VOICE: ${SILERO_TTS_VOICE:-baya}
+      SILERO_TTS_SAMPLE_RATE: ${SILERO_TTS_SAMPLE_RATE:-48000}
+      MEMORY_AI_TTS_TIMEOUT_MS: ${MEMORY_AI_TTS_TIMEOUT_MS:-180000}
       # Настройки чанкинга (меняются через .env / окружение без пересборки).
       CHUNK_TEXT_MAX_CHARS: ${CHUNK_TEXT_MAX_CHARS:-1200}
       CHUNK_TEXT_MIN_CHARS: ${CHUNK_TEXT_MIN_CHARS:-200}
@@ -143,6 +152,28 @@ services:
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
+
+  # Локальный синтез речи Silero TTS (русский, CPU). Приложение обращается
+  # по http://tts:8000, снаружи порт не публикуется.
+  tts:
+    build:
+      context: ./deploy/silero-tts
+      dockerfile: Dockerfile
+    image: memory-silero-tts:${TAG:-latest}
+    container_name: memory-tts
+    restart: unless-stopped
+    environment:
+      SILERO_TTS_MODEL: ${SILERO_TTS_MODEL:-v4_ru}
+      SILERO_TTS_VOICE: ${SILERO_TTS_VOICE:-baya}
+      SILERO_TTS_SAMPLE_RATE: ${SILERO_TTS_SAMPLE_RATE:-48000}
+      SILERO_TTS_MAX_CHARS: ${SILERO_TTS_MAX_CHARS:-6000}
+      SILERO_TTS_THREADS: ${SILERO_TTS_THREADS:-4}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
 
   # Локальное распознавание речи (Whisper) с OpenAI-совместимым API: /v1/audio/transcriptions.
   # Приложение обращается к нему по http://whisper:8000. Первый запуск скачивает модель.

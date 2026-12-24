@@ -19,7 +19,7 @@ WebSocket · встроенный веб-интерфейс (SPA).
 | Модуль | Назначение |
 |---|---|
 | `memory-domain` | Модели, порты, DTO, ошибки, общая логика (11 тестов) |
-| `memory-ai` | Детерминированные/LLM-интерпретаторы, JSON Schema-валидация, эмбеддинги, STT (в т.ч. Whisper-HTTP), промпты (34) |
+| `memory-ai` | Детерминированные/LLM-интерпретаторы, JSON Schema-валидация, эмбеддинги, STT (в т.ч. Whisper-HTTP), TTS (Silero-HTTP), промпты (34) |
 | `memory-store` | Хранилища: in-memory (по умолчанию), JDBC (PostgreSQL/pgvector), Neo4j (14) |
 | `memory-ingestion` | Нормализация текста, документов (Tika: PDF/DOCX/ODT/RTF), аудио (6) |
 | `memory-knowledge` | Извлечение сущностей/фактов/связей с валидацией (7) |
@@ -64,6 +64,8 @@ API-ключи по умолчанию (`application.yml` → `memory.security.a
   аудиодорожки через `ffmpeg` → распознавание речи).
 - **Распознавание речи:** локальный контейнер Whisper с OpenAI-совместимым API
   (`MEMORY_AI_STT_PROVIDER=whisper-http`, `WHISPER_BASE_URL`), см. `docker-compose.yml`.
+- **Синтез речи:** локальный Silero TTS (русский `v4_ru`, голос `baya`, CPU) в сайдкаре `tts`;
+  приложение вызывает `POST /api/v1/tts`, а веб-интерфейс воспроизводит полученный WAV.
 
 ### Сквозной сценарий одной командой
 
@@ -122,6 +124,7 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 | GET | `/contract/drafts` · `/contract/drafts/{draftId}` | История черновиков |
 | POST | `/contract/export?format=docx\|pdf\|md\|txt` | Экспорт черновика в файл (тело — черновик) |
 | POST | `/pipeline` | Сквозной конвейер (`contract` + `buildContract=true` → черновик) |
+| POST | `/tts` | Синтез речи Silero TTS (`text`, опц. `voice`) → `audio/wav` |
 | POST | `/voice/transcribe` | STT (multipart `file`, опц. `transcript`) |
 | POST | `/voice/contract` | Голос → черновик (`sourceId, text, contract`) |
 | WS | `/ws/voice?api_key=` | Голосовой поток (см. [docs/VOICE.md](docs/VOICE.md)) |
@@ -138,6 +141,7 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 | `memory.ai.provider` | `deterministic` | `gigachat` · `openai` · `openscale` · `ollama` |
 | `memory.ai.embedding.provider` | `deterministic` | `spring-ai` |
 | `memory.ai.stt.provider` | `fixture` | `spring-ai` · `whisper-http` |
+| `memory.ai.tts.provider` | `fixture` | `silero-http` (Docker-профиль) |
 | `memory.auth.jwt-secret` | dev-значение | env `JWT_SECRET` (≥ 16 символов) |
 | `memory.auth.jwt-ttl-minutes` | `720` | env `JWT_TTL_MINUTES` |
 | `memory.ingest.ffmpeg-path` | `ffmpeg` | env `FFMPEG_PATH` |
@@ -163,9 +167,10 @@ docker compose up -d --build
 
 ## Качество
 
-- 110 юнит-тестов, все зелёные офлайн; full-reactor `mvn install` — BUILD SUCCESS.
-  В том числе наборы для веб-входа (`JwtServiceTest`, `AuthServiceTest`, `AuthApiIntegrationTest`) и
-  для Whisper-STT (`WhisperHttpSpeechToTextAdapterTest`).
+- 155 юнит/интеграционных тестов, все зелёные офлайн; full-reactor `mvn test` — BUILD SUCCESS.
+  В том числе наборы для веб-входа (`JwtServiceTest`, `AuthServiceTest`, `AuthApiIntegrationTest`),
+  Whisper-STT (`WhisperHttpSpeechToTextAdapterTest`) и Silero-TTS (`SileroHttpTextToSpeechAdapterTest`,
+  `TtsApiIntegrationTest`).
 - Интеграционные тесты на реальном PostgreSQL + pgvector
   (`memory-app/src/test/java/.../PostgresPipelineIntegrationTest`) используют Testcontainers
   (образ `pgvector/pgvector:pg16`) и помечены тегом `integration`. Тег по умолчанию исключён

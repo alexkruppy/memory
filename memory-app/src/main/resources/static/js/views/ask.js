@@ -6,9 +6,11 @@ const VOICE_KEY = 'memory.voice.auto';
 const MAX_UI_HISTORY = 24;
 const MAX_HISTORY_CONTENT_CHARS = 4000;
 const MAX_RECORD_SECONDS = 60;
-const SYNTH = ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined')
-    ? window.speechSynthesis
-    : null;
+const MAX_SPEECH_CHARS = 6000;
+const AUDIO_SUPPORTED = typeof window !== 'undefined'
+    && typeof window.Audio !== 'undefined'
+    && typeof URL !== 'undefined'
+    && typeof URL.createObjectURL === 'function';
 
 export async function mountAsk(root) {
     root.innerHTML = `
@@ -58,7 +60,7 @@ export async function mountAsk(root) {
                 На приветствия и вопросы вроде «как дела» ассистент ответит живо сам, а «Свободный стиль» включает такую беседу для любого вопроса — без поиска и цитат.
                 У обычного режима и свободного стиля отдельные сохраняемые контексты; «Новый диалог» очищает только текущий режим.
                 Голосовой вопрос распознаётся Whisper и сразу отправляется в память; сама запись вопроса в память не сохраняется.
-                Голосовые ответы синтезируются прямо в браузере через Web Speech API.</div>
+                Голосовые ответы синтезируются на сервере через Silero TTS и воспроизводятся в браузере.</div>
         </div>
         <div id="a-out" class="mt"></div>`;
 
@@ -87,12 +89,14 @@ export async function mountAsk(root) {
         btn.textContent = idleLabel();
     });
 
-    const supported = !!SYNTH;
+    const supported = AUDIO_SUPPORTED;
     let autoSpeak = supported && readVoicePreference();
-    let selectedVoice = null;
     let speaking = false;
     let speakSession = 0;
     let speakBtn = null;
+    let currentAudio = null;
+    let currentAudioUrl = null;
+    let speechController = null;
     let histories = { free: [], memory: [] };
     let responses = { free: null, memory: null };
     let loadedModes = { free: false, memory: false };
@@ -125,15 +129,11 @@ export async function mountAsk(root) {
 
     if (supported) {
         voiceToggle.checked = autoSpeak;
-        voiceNote.textContent = 'Используется встроенный голос браузера. Для русского произношения нужен русский голос в системе.';
-        loadVoices();
-        if ('onvoiceschanged' in SYNTH) {
-            SYNTH.onvoiceschanged = loadVoices;
-        }
+        voiceNote.textContent = 'Русский голос Silero синтезируется на сервере и воспроизводится в браузере.';
     } else {
         voiceToggle.checked = false;
         voiceToggle.disabled = true;
-        voiceNote.textContent = 'Озвучивание недоступно: браузер не поддерживает Web Speech API.';
+        voiceNote.textContent = 'Озвучивание недоступно: браузер не поддерживает воспроизведение аудио.';
     }
 
     if (!hasRecorder) {
@@ -246,15 +246,6 @@ export async function mountAsk(root) {
         } catch { /* localStorage может быть недоступен */ }
     }
 
-    function loadVoices() {
-        if (!SYNTH) return;
-        const voices = SYNTH.getVoices() || [];
-        const ru = voices.filter((v) => /^ru([-_]|$)/i.test(v.lang || '') || /russian|русск/i.test(v.name || ''));
-        selectedVoice = ru.find((v) => /Irina|Svetlana|Milena|Dmitry|Yuri|Microsoft|Google/i.test(v.name || ''))
-            || ru[0]
-            || null;
-    }
-
     function setSpeaking(active) {
         speaking = active;
         if (speakBtn) {
@@ -263,60 +254,78 @@ export async function mountAsk(root) {
         }
     }
 
+    function cleanupAudio() {
+        if (currentAudio) {
+            try { currentAudio.pause(); } catch { /* ignore */ }
+            currentAudio = null;
+        }
+        if (currentAudioUrl) {
+            try { URL.revokeObjectURL(currentAudioUrl); } catch { /* ignore */ }
+            currentAudioUrl = null;
+        }
+    }
+
     function stopSpeaking() {
         speakSession++;
-        if (SYNTH) {
-            try { SYNTH.cancel(); } catch { /* ignore */ }
+        if (speechController) {
+            try { speechController.abort(); } catch { /* ignore */ }
+            speechController = null;
         }
+        cleanupAudio();
         setSpeaking(false);
     }
 
     function speak(raw) {
-        if (!supported || !SYNTH) {
-            toast('Браузер не поддерживает синтез речи', 'err');
+        if (!supported) {
+            toast('Браузер не поддерживает воспроизведение аудио', 'err');
             return;
         }
-        const text = speechText(raw);
+        const full = speechText(raw);
+        if (!full) return;
+        const text = full.length > MAX_SPEECH_CHARS
+            ? full.slice(0, MAX_SPEECH_CHARS).replace(/\s+\S*$/, '')
+            : full;
         if (!text) return;
-        loadVoices();
         const sessionId = ++speakSession;
-        try { SYNTH.cancel(); } catch { /* ignore */ }
+        if (speechController) {
+            try { speechController.abort(); } catch { /* ignore */ }
+        }
+        cleanupAudio();
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        speechController = controller;
         setSpeaking(true);
 
-        const parts = splitForSpeech(text);
-        let index = 0;
-        const next = () => {
-            if (sessionId !== speakSession) return;
-            if (index >= parts.length) {
-                setSpeaking(false);
-                return;
-            }
-            const utterance = new SpeechSynthesisUtterance(parts[index++]);
-            if (selectedVoice) utterance.voice = selectedVoice;
-            utterance.lang = selectedVoice && selectedVoice.lang ? selectedVoice.lang : 'ru-RU';
-            utterance.rate = 0.96;
-            utterance.pitch = 1;
-            utterance.volume = 1;
-            utterance.onend = () => {
-                if (sessionId === speakSession) next();
-            };
-            utterance.onerror = (event) => {
-                if (sessionId !== speakSession) return;
-                const code = event && event.error ? event.error : '';
-                if (code && code !== 'interrupted' && code !== 'canceled') {
-                    toast('Не удалось озвучить ответ: ' + code, 'err');
-                }
-                setSpeaking(false);
-            };
+        (async () => {
             try {
-                SYNTH.speak(utterance);
-            } catch {
+                const res = await api.speech(text, controller ? controller.signal : undefined);
+                if (sessionId !== speakSession) return;
+                if (!res.blob || !res.blob.size) throw new Error('пустой аудиофайл');
+                const url = URL.createObjectURL(res.blob);
+                const audio = new Audio(url);
+                currentAudio = audio;
+                currentAudioUrl = url;
+                const finish = () => {
+                    if (sessionId !== speakSession) return;
+                    speechController = null;
+                    cleanupAudio();
+                    setSpeaking(false);
+                };
+                audio.onended = finish;
+                audio.onerror = () => {
+                    if (sessionId !== speakSession) return;
+                    toast('Не удалось воспроизвести озвучку ответа', 'err');
+                    finish();
+                };
+                await audio.play();
+            } catch (e) {
+                if (sessionId !== speakSession || (e && e.name === 'AbortError')) return;
+                speechController = null;
+                cleanupAudio();
                 setSpeaking(false);
-                toast('Ошибка синтеза речи', 'err');
+                const reason = e && e.message ? e.message : 'ошибка синтеза речи';
+                toast('Не удалось озвучить ответ: ' + reason, 'err');
             }
-        };
-        // Небольшая задержка помогает Chrome после cancel() не «проглатывать» первую фразу.
-        setTimeout(next, 60);
+        })();
     }
 
     voiceToggle.addEventListener('change', () => {
@@ -685,9 +694,6 @@ export async function mountAsk(root) {
             try { recorder.stop(); } catch { /* ignore */ }
         }
         releaseStream();
-        if (SYNTH && SYNTH.onvoiceschanged === loadVoices) {
-            SYNTH.onvoiceschanged = null;
-        }
     };
 }
 
@@ -773,35 +779,4 @@ function speechText(value) {
         .trim();
 }
 
-function splitForSpeech(text, limit = 220) {
-    const sentences = text.match(/[^.!?…]+[.!?…]*/g) || [text];
-    const chunks = [];
-    let chunk = '';
-    for (const rawSentence of sentences) {
-        const sentence = rawSentence.trim();
-        if (!sentence) continue;
-        if (sentence.length > limit) {
-            if (chunk) {
-                chunks.push(chunk);
-                chunk = '';
-            }
-            let rest = sentence;
-            while (rest.length > limit) {
-                let cut = rest.lastIndexOf(' ', limit);
-                if (cut < Math.floor(limit * 0.5)) cut = limit;
-                chunks.push(rest.slice(0, cut).trim());
-                rest = rest.slice(cut).trim();
-            }
-            if (rest) chunk = rest;
-            continue;
-        }
-        if ((chunk + ' ' + sentence).trim().length > limit) {
-            if (chunk) chunks.push(chunk);
-            chunk = sentence;
-        } else {
-            chunk = (chunk + ' ' + sentence).trim();
-        }
-    }
-    if (chunk) chunks.push(chunk);
-    return chunks;
-}
+

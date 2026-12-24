@@ -74,8 +74,9 @@ public class GlobalExceptionHandler {
             case "INGESTION_ERROR" -> HttpStatus.UNPROCESSABLE_ENTITY;
             case "INVALID_CREDENTIALS", "UNAUTHORIZED", "TOKEN_INVALID" -> HttpStatus.UNAUTHORIZED;
             case "USER_NOT_FOUND" -> HttpStatus.NOT_FOUND;
-            case "AI_PROVIDER_MISSING", "EMBEDDING_PROVIDER_MISSING", "STT_PROVIDER_MISSING" ->
-                    HttpStatus.SERVICE_UNAVAILABLE;
+            case "AI_PROVIDER_MISSING", "EMBEDDING_PROVIDER_MISSING", "STT_PROVIDER_MISSING",
+                    "TTS_PROVIDER_MISSING", "TTS_PROVIDER_ERROR", "TTS_IO", "TTS_INTERRUPTED",
+                    "TTS_EMPTY_AUDIO" -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.BAD_REQUEST;
         };
     }
