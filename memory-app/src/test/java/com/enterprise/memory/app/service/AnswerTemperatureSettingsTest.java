@@ -20,6 +20,20 @@ class AnswerTemperatureSettingsTest {
     }
 
     @Test
+    @DisplayName("При пустой явной настройке используется fallback профиля (OPENAI_TEMPERATURE)")
+    void fallbackIsUsedWhenExplicitSettingIsBlank() {
+        AnswerTemperatureSettings fromFallback = new AnswerTemperatureSettings("", "0.4");
+        assertThat(fromFallback.configured()).isEqualTo(0.4);
+        assertThat(fromFallback.resolve(null, 0.7)).isEqualTo(0.4);
+
+        AnswerTemperatureSettings explicitWins = new AnswerTemperatureSettings("0.8", "0.4");
+        assertThat(explicitWins.configured()).isEqualTo(0.8);
+
+        AnswerTemperatureSettings empty = new AnswerTemperatureSettings(" ", " ");
+        assertThat(empty.configured()).isNull();
+    }
+
+    @Test
     @DisplayName("Серверная настройка применяется, но явная температура запроса важнее")
     void requestOverridesConfiguredValue() {
         AnswerTemperatureSettings settings = new AnswerTemperatureSettings("0,5");

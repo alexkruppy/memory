@@ -22,8 +22,13 @@ public class AnswerTemperatureSettings {
     private final Double configured;
 
     @Autowired
-    public AnswerTemperatureSettings(@Value("${memory.ai.answer.temperature:}") String raw) {
-        this.configured = parse(raw);
+    public AnswerTemperatureSettings(@Value("${memory.ai.answer.temperature:}") String raw,
+                                     @Value("${memory.ai.answer.fallback-temperature:}") String fallbackRaw) {
+        this.configured = parse(raw != null && !raw.isBlank() ? raw : fallbackRaw);
+    }
+
+    public AnswerTemperatureSettings(String raw) {
+        this(raw, null);
     }
 
     public AnswerTemperatureSettings(Double configured) {

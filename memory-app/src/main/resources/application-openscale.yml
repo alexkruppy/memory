@@ -7,7 +7,8 @@ memory:
     model: ${OPENAI_MODEL:deepseek/deepseek-v4.1-flash}
     answer:
       # Температура ответов: явная настройка или прежняя OPENAI_TEMPERATURE.
-      temperature: ${MEMORY_AI_ANSWER_TEMPERATURE:${OPENAI_TEMPERATURE:0.1}}
+      temperature: ${MEMORY_AI_ANSWER_TEMPERATURE:}
+      fallback-temperature: ${OPENAI_TEMPERATURE:0.1}
     openscale:
       base-url: ${OPENAI_BASE_URL:https://api.openscale.so/v1}
       api-key: ${OPENAI_API_KEY:}
