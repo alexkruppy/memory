@@ -42,6 +42,7 @@ class KnowledgeValidatorTest {
 
         assertThat(result.payload().entities())
                 .anySatisfy(e -> assertThat(e.name()).isEqualTo("Неизвестная Сторона"))
+                .anySatisfy(e -> assertThat(e.name()).isEqualTo("Призрак"))
                 .anySatisfy(e -> {
                     if (e.name().equals("Компания X")) {
                         assertThat(e.kind()).isEqualTo(EntityKind.OTHER.name());
@@ -51,7 +52,8 @@ class KnowledgeValidatorTest {
                 });
         assertThat(result.payload().facts()).hasSize(1);
         assertThat(result.payload().facts().getFirst().kind()).isEqualTo(FactKind.OBLIGATION.name());
-        assertThat(result.payload().relations()).hasSize(1);
+        assertThat(result.payload().relations()).hasSize(2);
+        assertThat(result.warnings()).anyMatch(w -> w.contains("Для связи не найдена сущность"));
         assertThat(result.warnings()).isNotEmpty();
     }
 

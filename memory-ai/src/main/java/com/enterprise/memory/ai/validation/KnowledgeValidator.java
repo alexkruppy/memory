@@ -93,10 +93,15 @@ public class KnowledgeValidator {
             }
             String fromCanonical = TextSupport.canonicalize(relation.from());
             String toCanonical = TextSupport.canonicalize(relation.to());
-            if (!entitiesByCanonical.containsKey(fromCanonical) || !entitiesByCanonical.containsKey(toCanonical)) {
-                warnings.add("Связь " + relation.from() + " -> " + relation.to()
-                        + " отброшена: одна из сущностей отсутствует");
-                continue;
+            if (!entitiesByCanonical.containsKey(fromCanonical)) {
+                warnings.add("Для связи не найдена сущность '" + relation.from() + "', создана неявная OTHER");
+                entitiesByCanonical.put(fromCanonical, new ExtractedEntity(
+                        relation.from().strip(), EntityKind.OTHER.name(), List.of(), Map.of(), 0.4, null));
+            }
+            if (!entitiesByCanonical.containsKey(toCanonical)) {
+                warnings.add("Для связи не найдена сущность '" + relation.to() + "', создана неявная OTHER");
+                entitiesByCanonical.put(toCanonical, new ExtractedEntity(
+                        relation.to().strip(), EntityKind.OTHER.name(), List.of(), Map.of(), 0.4, null));
             }
             double confidence = clamp(relation.confidence(), 0.6);
             String quote = sanitizeQuote(relation.quote(), source, warnings, "связи");
