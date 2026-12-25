@@ -109,6 +109,29 @@ class EntityMergeServiceTest {
     }
 
     @Test
+    @DisplayName("Прямое объединение обогащает старую сущность онтологией и обновляет вектор")
+    void directMergeEnrichesLegacyEntityWithOntology() {
+        MemoryEntity target = entity("e-legacy-target", "карась", "карась", EntityKind.OTHER, Map.of(), 0.8, T0);
+        MemoryEntity source = entity("e-legacy-source", "карсь", "карсь", EntityKind.OTHER, Map.of(), 0.6,
+                T0.plusSeconds(30));
+        repository.saveEntities(TENANT, List.of(target, source));
+
+        MemoryEntity merged = service.merge(TENANT, source.id(), target.id());
+        assertThat(merged.kind()).isEqualTo(EntityKind.PRODUCT);
+        assertThat(merged.attributes()).containsEntry(Ontology.ATTR_CLASS, "FISH")
+                .containsEntry(Ontology.ATTR_TERM, "карась")
+                .containsEntry(Ontology.ATTR_VERSION, ontology.version());
+        MemoryEntity stored = repository.findEntity(TENANT, target.id()).orElseThrow();
+        assertThat(stored.attributes()).containsEntry(Ontology.ATTR_CLASS, "FISH");
+        List<VectorIndexPort.VectorHit> hits = vectors.search(TENANT, embeddings.embed("карась карсь"),
+                10, Set.of(RetrievalItemType.ENTITY));
+        assertThat(hits).extracting(VectorIndexPort.VectorHit::itemId)
+                .contains("entity:" + target.id())
+                .doesNotContain("entity:" + source.id());
+        assertThat(hits.get(0).metadata()).containsEntry("ontologyClass", "FISH");
+    }
+
+    @Test
     @DisplayName("Отклонённый кандидат не объединяет сущности и не создаётся повторно сканированием")
     void rejectedCandidateIsPreserved() {
         MemoryEntity target = entity("e-ondatra", "ондатра", "ондатра", EntityKind.PRODUCT, Map.of(), 0.9, T0);

@@ -161,6 +161,11 @@ public class EntityMergeService {
                     "Сущность для объединения не найдена: " + sourceEntityId + " → " + targetEntityId);
         }
         MemoryEntity merged = mergedOpt.get();
+        MemoryEntity enriched = enrichWithOntology(merged);
+        if (!enriched.equals(merged)) {
+            knowledge.saveEntities(tenantId, List.of(enriched));
+            merged = enriched;
+        }
         graph.deleteEntity(tenantId, sourceEntityId);
         graph.upsertEntity(tenantId, merged);
         for (EntityRelation relation : knowledge.findRelationsByEntity(tenantId, targetEntityId)) {
@@ -200,6 +205,31 @@ public class EntityMergeService {
         meta.put("title", fact.subjectName() + " - " + fact.predicate());
         vectors.upsert(tenantId, "fact:" + fact.id(), RetrievalItemType.FACT, text,
                 embeddings.embed(text), meta);
+    }
+
+    private MemoryEntity enrichWithOntology(MemoryEntity entity) {
+        Optional<Ontology.OntologyTerm> term = ontology.findTerm(entity.name());
+        if (term.isEmpty()) {
+            for (String alias : entity.aliases()) {
+                term = ontology.findTerm(alias);
+                if (term.isPresent()) {
+                    break;
+                }
+            }
+        }
+        if (term.isEmpty()) {
+            return entity;
+        }
+        Ontology.OntologyTerm found = term.get();
+        Map<String, String> attributes = new LinkedHashMap<>(entity.attributes());
+        attributes.putAll(ontology.metadata(found.classId(), found.canonical()));
+        EntityKind kind = entity.kind() == EntityKind.OTHER ? found.kind() : entity.kind();
+        if (kind == entity.kind() && attributes.equals(entity.attributes())) {
+            return entity;
+        }
+        return new MemoryEntity(entity.id(), entity.tenantId(), entity.name(), entity.canonicalName(),
+                kind, entity.aliases(), Map.copyOf(attributes), entity.confidence(),
+                entity.sourceId(), entity.createdAt(), entity.evidence());
     }
 
     private static String nvl(String value) {
