@@ -53,6 +53,9 @@ management:
       enabled: false   # в местном (memory) режиме Neo4j нет; включается профилем docker
 
 memory:
+  ontology:
+    # Внешний JSON с дополнительными классами/терминами; пусто — только встроенная онтология.
+    path: ${MEMORY_ONTOLOGY_PATH:}
   store:
     mode: memory      # memory | postgres
     vector: memory    # memory | pgvector

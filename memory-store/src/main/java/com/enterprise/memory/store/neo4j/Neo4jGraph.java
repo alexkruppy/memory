@@ -70,6 +70,14 @@ public class Neo4jGraph implements GraphPort {
     }
 
     @Override
+    public void deleteEntity(String tenantId, String entityId) {
+        try (Session session = driver.session(sessionConfig)) {
+            session.run("MATCH (e:Entity {id: $id, tenant: $tenant}) DETACH DELETE e",
+                    Values.parameters("id", entityId, "tenant", tenantId));
+        }
+    }
+
+    @Override
     public List<String> neighbors(String tenantId, String entityId, int depth) {
         int safeDepth = Math.max(1, Math.min(3, depth));
         String query = "MATCH (e:Entity {id: $id, tenant: $tenant})-[*1.." + safeDepth + "]-"

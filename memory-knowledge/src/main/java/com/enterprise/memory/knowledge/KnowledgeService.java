@@ -6,6 +6,9 @@ import com.enterprise.memory.domain.dto.ExtractedEntity;
 import com.enterprise.memory.domain.dto.ExtractedFact;
 import com.enterprise.memory.domain.dto.ExtractedRelation;
 import com.enterprise.memory.domain.dto.ExtractionPayload;
+import com.enterprise.memory.domain.model.EntityAlias;
+import com.enterprise.memory.domain.model.EntityKind;
+import com.enterprise.memory.domain.model.EntityMergeCandidate;
 import com.enterprise.memory.domain.model.EntityRelation;
 import com.enterprise.memory.domain.model.Evidence;
 import com.enterprise.memory.domain.model.MemoryEntity;
@@ -19,14 +22,17 @@ import com.enterprise.memory.domain.port.VectorIndexPort;
 import com.enterprise.memory.domain.retrieval.RetrievalItemType;
 import com.enterprise.memory.domain.support.Ids;
 import com.enterprise.memory.domain.support.TextSupport;
+import com.enterprise.memory.knowledge.ontology.Ontology;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Knowledge layer: extraction, persistence, graph updates, and vector indexing.
@@ -39,14 +45,23 @@ public class KnowledgeService {
     private final GraphPort graph;
     private final VectorIndexPort vectors;
     private final EmbeddingPort embeddings;
+    private final EntityResolver resolver;
 
+    /** Совместимый конструктор: используется тестами и локальными сценариями со встроенной онтологией. */
     public KnowledgeService(AiInterpreter interpreter, KnowledgeRepository knowledge, GraphPort graph,
                             VectorIndexPort vectors, EmbeddingPort embeddings) {
+        this(interpreter, knowledge, graph, vectors, embeddings,
+                new EntityResolver(knowledge, new Ontology()));
+    }
+
+    public KnowledgeService(AiInterpreter interpreter, KnowledgeRepository knowledge, GraphPort graph,
+                            VectorIndexPort vectors, EmbeddingPort embeddings, EntityResolver resolver) {
         this.interpreter = interpreter;
         this.knowledge = knowledge;
         this.graph = graph;
         this.vectors = vectors;
         this.embeddings = embeddings;
+        this.resolver = resolver;
     }
 
     /**
@@ -114,6 +129,12 @@ public class KnowledgeService {
         knowledge.saveEntities(tenantId, prepared.entities());
         knowledge.saveFacts(tenantId, prepared.facts());
         knowledge.saveRelations(tenantId, prepared.relations());
+        if (!prepared.aliases().isEmpty()) {
+            knowledge.saveEntityAliases(tenantId, prepared.aliases());
+        }
+        if (!prepared.mergeCandidates().isEmpty()) {
+            knowledge.saveMergeCandidates(tenantId, prepared.mergeCandidates());
+        }
         for (MemoryEntity entity : prepared.entities()) {
             graph.upsertEntity(tenantId, entity);
         }
@@ -153,13 +174,22 @@ public class KnowledgeService {
         }
 
         for (MemoryEntity entity : prepared.entities()) {
+            String ontologyLabel = entity.attributes().getOrDefault(Ontology.ATTR_LABEL, "");
             String text = entity.name()
                     + (entity.aliases().isEmpty() ? "" : " " + String.join(", ", entity.aliases()))
+                    + (ontologyLabel.isBlank() ? "" : " — " + ontologyLabel)
                     + " (" + entity.kind() + ")";
+            Map<String, String> meta = new LinkedHashMap<>();
+            meta.put("contentId", content.contentId());
+            meta.put("sourceId", content.sourceId());
+            meta.put("entityId", entity.id());
+            meta.put("title", entity.name());
+            if (entity.attributes().containsKey(Ontology.ATTR_CLASS)) {
+                meta.put("ontologyClass", entity.attributes().get(Ontology.ATTR_CLASS));
+                meta.put("ontologyLabel", ontologyLabel);
+            }
             vectors.upsert(tenantId, "entity:" + entity.id(), RetrievalItemType.ENTITY, text,
-                    embeddings.embed(text),
-                    Map.of("contentId", content.contentId(), "sourceId", content.sourceId(),
-                            "entityId", entity.id(), "title", entity.name()));
+                    embeddings.embed(text), meta);
             count++;
         }
         for (MemoryFact fact : prepared.facts()) {
@@ -190,49 +220,107 @@ public class KnowledgeService {
     private PreparedKnowledge prepare(String tenantId, NormalizedContent content,
                                       KnowledgeValidator.ValidatedExtraction validated) {
         if (validated == null || validated.payload() == null) {
-            return new PreparedKnowledge(List.of(), List.of(), List.of());
+            return new PreparedKnowledge(List.of(), List.of(), List.of(), List.of(), List.of());
         }
-        Map<String, String> entityIdsByCanonical = new LinkedHashMap<>();
-        Map<String, String> entityNamesByCanonical = new LinkedHashMap<>();
-        List<MemoryEntity> entities = new ArrayList<>();
+        Map<String, ResolvedRef> refsByKey = new LinkedHashMap<>();
+        Map<String, MemoryEntity> entitiesById = new LinkedHashMap<>();
+        Map<String, EntityAlias> aliasesById = new LinkedHashMap<>();
+        Map<String, EntityMergeCandidate> candidatesById = new LinkedHashMap<>();
 
         for (ExtractedEntity extracted : validated.payload().entities()) {
-            String canonical = TextSupport.canonicalize(extracted.name());
-            if (entityIdsByCanonical.containsKey(canonical)) {
+            if (extracted == null || extracted.name() == null || extracted.name().isBlank()) {
                 continue;
             }
-            String id = existingEntityId(tenantId, canonical).orElseGet(
-                    () -> Ids.deterministic(tenantId, "entity", canonical));
-            entityIdsByCanonical.put(canonical, id);
-            entityNamesByCanonical.put(canonical, extracted.name().strip());
-            List<Evidence> evidence = evidenceOf(content, extracted.quote(), extracted.confidence());
-            entities.add(new MemoryEntity(id, tenantId, extracted.name().strip(), canonical,
-                    com.enterprise.memory.domain.model.EntityKind.fromString(extracted.kind()),
-                    setOf(extracted.aliases()), mapOf(extracted.attributes()),
-                    nvl(extracted.confidence(), 0.6), content.sourceId(), Instant.now(), evidence));
+            String rawKey = TextSupport.canonicalize(extracted.name());
+            if (refsByKey.containsKey(rawKey)) {
+                continue;
+            }
+            EntityResolver.Resolution resolution = resolver.resolve(
+                    tenantId, extracted, content.sourceId(), content.text());
+            MemoryEntity existing = resolution.existing();
+            LinkedHashSet<String> aliases = new LinkedHashSet<>();
+            Map<String, String> attributes = new LinkedHashMap<>();
+            List<Evidence> evidence = new ArrayList<>();
+            if (existing != null) {
+                aliases.addAll(existing.aliases());
+                attributes.putAll(existing.attributes());
+                evidence.addAll(existing.evidence());
+            }
+            aliases.addAll(resolution.newAliases());
+            attributes.putAll(extracted.attributes());
+            attributes.putAll(resolution.ontologyAttributes());
+            List<Evidence> newEvidence = evidenceOf(content, extracted.quote(), extracted.confidence());
+            LinkedHashSet<Evidence> mergedEvidence = new LinkedHashSet<>(evidence);
+            mergedEvidence.addAll(newEvidence);
+
+            EntityKind kind = resolution.kind();
+            if (existing != null && existing.kind() != EntityKind.OTHER && kind == EntityKind.OTHER) {
+                kind = existing.kind();
+            }
+            String entityName = existing != null ? existing.name() : resolution.name();
+            String entityCanonical = existing != null ? existing.canonicalName() : resolution.canonicalName();
+            MemoryEntity entity = new MemoryEntity(
+                    resolution.entityId(), tenantId, entityName, entityCanonical, kind,
+                    aliases, attributes,
+                    Math.max(existing != null ? existing.confidence() : 0.0, resolution.confidence()),
+                    existing != null && existing.sourceId() != null ? existing.sourceId() : content.sourceId(),
+                    existing != null && existing.createdAt() != null ? existing.createdAt() : Instant.now(),
+                    List.copyOf(mergedEvidence));
+            MemoryEntity prior = entitiesById.get(entity.id());
+            if (prior != null) {
+                entity = mergeMemoryEntities(prior, entity);
+            }
+            entitiesById.put(entity.id(), entity);
+
+            ResolvedRef ref = new ResolvedRef(entity.id(), entity.name(), entity.canonicalName());
+            registerRef(refsByKey, rawKey, ref, false);
+            registerRef(refsByKey, TextSupport.canonicalize(extracted.name()), ref, true);
+            registerRef(refsByKey, resolution.rawCanonical(), ref, true);
+            registerRef(refsByKey, resolution.canonicalName(), ref, true);
+            registerRef(refsByKey, TextSupport.canonicalize(resolution.name()), ref, true);
+            if (existing != null) {
+                registerRef(refsByKey, TextSupport.canonicalize(existing.name()), ref, true);
+                registerRef(refsByKey, existing.canonicalName(), ref, true);
+            }
+            for (String alias : aliases) {
+                registerRef(refsByKey, TextSupport.canonicalize(alias), ref, true);
+            }
+            for (EntityAlias alias : resolution.aliasesToSave()) {
+                aliasesById.putIfAbsent(alias.id(), alias);
+            }
+            if (resolution.mergeCandidate() != null) {
+                candidatesById.putIfAbsent(resolution.mergeCandidate().id(), resolution.mergeCandidate());
+            }
         }
 
+        List<MemoryEntity> entities = new ArrayList<>(entitiesById.values());
         List<MemoryFact> facts = new ArrayList<>();
         for (ExtractedFact extracted : validated.payload().facts()) {
-            String subjectCanonical = TextSupport.canonicalize(extracted.subject());
-            String subjectId = entityIdsByCanonical.get(subjectCanonical);
-            if (subjectId == null) {
-                subjectId = existingEntityId(tenantId, subjectCanonical).orElseGet(
-                        () -> Ids.deterministic(tenantId, "entity", subjectCanonical));
-                entityIdsByCanonical.put(subjectCanonical, subjectId);
-                entityNamesByCanonical.put(subjectCanonical, extracted.subject().strip());
+            if (extracted == null || extracted.subject() == null || extracted.predicate() == null) {
+                continue;
+            }
+            String subjectKey = TextSupport.canonicalize(extracted.subject());
+            ResolvedRef subjectRef = lookupRef(refsByKey, subjectKey, extracted.subject());
+            if (subjectRef == null) {
+                EntityResolver.Resolution resolution = resolver.resolveName(
+                        tenantId, extracted.subject(), content.sourceId());
+                subjectRef = new ResolvedRef(resolution.entityId(), resolution.name(), resolution.canonicalName());
+                registerRef(refsByKey, subjectKey, subjectRef, true);
+                for (EntityAlias alias : resolution.aliasesToSave()) {
+                    aliasesById.putIfAbsent(alias.id(), alias);
+                }
             }
             String objectText = extracted.object() == null ? "" : extracted.object().strip();
             String objectEntityId = null;
             if (!objectText.isBlank()) {
-                String objectCanonical = TextSupport.canonicalize(objectText);
-                objectEntityId = entityIdsByCanonical.get(objectCanonical);
+                ResolvedRef objectRef = lookupRef(refsByKey, TextSupport.canonicalize(objectText), objectText);
+                objectEntityId = objectRef == null ? null : objectRef.id();
             }
+            String predicate = extracted.predicate().strip();
             String discriminator = objectText.isBlank() ? nv(extracted.value(), "") : objectText;
-            String id = Ids.deterministic(tenantId, "fact", subjectCanonical,
-                    TextSupport.canonicalize(extracted.predicate()), TextSupport.canonicalize(discriminator));
-            String subjectName = entityNamesByCanonical.getOrDefault(subjectCanonical, extracted.subject().strip());
-            facts.add(new MemoryFact(id, tenantId, subjectId, subjectName, extracted.predicate().strip(),
+            String id = Ids.deterministic(tenantId, "fact", subjectRef.canonical(),
+                    TextSupport.canonicalize(predicate), TextSupport.canonicalize(discriminator));
+            facts.add(new MemoryFact(id, tenantId, subjectRef.id(), subjectRef.name(), predicate,
                     com.enterprise.memory.domain.model.FactKind.fromString(extracted.kind()),
                     objectText, objectEntityId,
                     extracted.value() == null ? null : extracted.value().strip(),
@@ -242,23 +330,55 @@ public class KnowledgeService {
 
         List<EntityRelation> relations = new ArrayList<>();
         for (ExtractedRelation extracted : validated.payload().relations()) {
-            String fromCanonical = TextSupport.canonicalize(extracted.from());
-            String toCanonical = TextSupport.canonicalize(extracted.to());
-            String fromId = entityIdsByCanonical.get(fromCanonical);
-            String toId = entityIdsByCanonical.get(toCanonical);
-            if (fromId == null || toId == null) {
+            if (extracted == null || extracted.from() == null || extracted.to() == null) {
                 continue;
             }
-            String id = Ids.deterministic(tenantId, "relation", fromCanonical,
-                    extracted.kind() == null ? "" : extracted.kind().strip().toLowerCase(Locale.ROOT), toCanonical);
-            relations.add(new EntityRelation(id, tenantId, fromId,
-                    entityNamesByCanonical.getOrDefault(fromCanonical, extracted.from().strip()), toId,
-                    entityNamesByCanonical.getOrDefault(toCanonical, extracted.to().strip()),
+            ResolvedRef fromRef = lookupRef(refsByKey, TextSupport.canonicalize(extracted.from()), extracted.from());
+            ResolvedRef toRef = lookupRef(refsByKey, TextSupport.canonicalize(extracted.to()), extracted.to());
+            if (fromRef == null || toRef == null) {
+                continue;
+            }
+            String id = Ids.deterministic(tenantId, "relation", fromRef.canonical(),
+                    extracted.kind() == null ? "" : extracted.kind().strip().toLowerCase(Locale.ROOT),
+                    toRef.canonical());
+            relations.add(new EntityRelation(id, tenantId, fromRef.id(), fromRef.name(), toRef.id(), toRef.name(),
                     com.enterprise.memory.domain.model.RelationKind.fromString(extracted.kind()),
                     nvl(extracted.confidence(), 0.6), evidenceOf(content, extracted.quote(), extracted.confidence()),
                     Instant.now()));
         }
-        return new PreparedKnowledge(entities, facts, relations);
+        return new PreparedKnowledge(entities, facts, relations,
+                List.copyOf(aliasesById.values()), List.copyOf(candidatesById.values()));
+    }
+
+    private static void registerRef(Map<String, ResolvedRef> refs, String key, ResolvedRef ref, boolean keepFirst) {
+        if (key == null || key.isBlank()) {
+            return;
+        }
+        if (keepFirst) {
+            refs.putIfAbsent(key, ref);
+        } else {
+            refs.put(key, ref);
+        }
+    }
+
+    private static ResolvedRef lookupRef(Map<String, ResolvedRef> refs, String canonicalKey, String raw) {
+        ResolvedRef ref = refs.get(canonicalKey);
+        if (ref != null) {
+            return ref;
+        }
+        return refs.get(TextSupport.canonicalize(raw));
+    }
+
+    private static MemoryEntity mergeMemoryEntities(MemoryEntity a, MemoryEntity b) {
+        LinkedHashSet<String> aliases = new LinkedHashSet<>(a.aliases());
+        aliases.addAll(b.aliases());
+        Map<String, String> attributes = new LinkedHashMap<>(a.attributes());
+        attributes.putAll(b.attributes());
+        LinkedHashSet<Evidence> evidence = new LinkedHashSet<>(a.evidence());
+        evidence.addAll(b.evidence());
+        EntityKind kind = a.kind() == EntityKind.OTHER && b.kind() != EntityKind.OTHER ? b.kind() : a.kind();
+        return new MemoryEntity(a.id(), a.tenantId(), a.name(), a.canonicalName(), kind, aliases, attributes,
+                Math.max(a.confidence(), b.confidence()), a.sourceId(), a.createdAt(), List.copyOf(evidence));
     }
 
     private Optional<String> existingEntityId(String tenantId, String canonical) {
@@ -462,6 +582,11 @@ public class KnowledgeService {
     private record PreparedKnowledge(
             List<MemoryEntity> entities,
             List<MemoryFact> facts,
-            List<EntityRelation> relations) {
+            List<EntityRelation> relations,
+            List<EntityAlias> aliases,
+            List<EntityMergeCandidate> mergeCandidates) {
+    }
+
+    private record ResolvedRef(String id, String name, String canonical) {
     }
 }

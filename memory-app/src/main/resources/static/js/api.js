@@ -192,6 +192,17 @@ export const api = {
     facts: (limit = 200, query) =>
         request('/api/v1/knowledge/facts?limit=' + limit + (query ? '&query=' + encodeURIComponent(query) : '')),
     relations: (limit = 200) => request('/api/v1/knowledge/relations?limit=' + limit),
+    mergeCandidates: (status = 'PENDING', limit = 200) =>
+        request('/api/v1/knowledge/merge-candidates?status=' + encodeURIComponent(status) + '&limit=' + limit),
+    scanMergeCandidates: () => request('/api/v1/knowledge/merge-candidates/scan', { method: 'POST' }),
+    approveMergeCandidate: (id) =>
+        request('/api/v1/knowledge/merge-candidates/' + encodeURIComponent(id) + '/approve', { method: 'POST' }),
+    rejectMergeCandidate: (id) =>
+        request('/api/v1/knowledge/merge-candidates/' + encodeURIComponent(id) + '/reject', { method: 'POST' }),
+    mergeEntities: (sourceId, targetId) =>
+        request('/api/v1/knowledge/entities/' + encodeURIComponent(sourceId) + '/merge/'
+            + encodeURIComponent(targetId), { method: 'POST' }),
+    ontology: () => request('/api/v1/ontology'),
 
     content: (limit = 50) => request('/api/v1/content?limit=' + limit),
     contentById: (id) => request('/api/v1/content/' + encodeURIComponent(id)),

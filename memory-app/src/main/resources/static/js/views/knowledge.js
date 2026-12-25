@@ -9,6 +9,8 @@ export async function mountKnowledge(root) {
                 <button data-t="entities">Сущности</button>
                 <button data-t="facts">Факты</button>
                 <button data-t="relations">Связи</button>
+                <button data-t="duplicates">Дубли</button>
+                <button data-t="ontology">Онтология</button>
             </div>
             <div class="spacer" style="flex:1"></div>
             <input class="input" id="kfilter" placeholder="Фильтр..." style="max-width:280px"/>
@@ -20,19 +22,26 @@ export async function mountKnowledge(root) {
     const body = root.querySelector('#kbody');
     const filter = root.querySelector('#kfilter');
     let current = 'graph';
-    let cache = { entities: [], facts: [], relations: [] };
+    let cache = { entities: [], facts: [], relations: [], candidates: [], ontology: null };
 
     async function load(kind) {
         body.innerHTML = spinner();
         try {
-            const [entities, relations, facts] = await Promise.all([
-                cache.entities.length ? Promise.resolve(cache.entities) : api.entities(500),
-                cache.relations.length ? Promise.resolve(cache.relations) : api.relations(500),
-                kind === 'facts' ? (cache.facts.length ? Promise.resolve(cache.facts) : api.facts(500)) : Promise.resolve(cache.facts),
+            const needEntities = ['graph', 'entities'].includes(kind);
+            const needRelations = ['graph', 'relations'].includes(kind);
+            const needFacts = ['graph', 'facts'].includes(kind);
+            const [entities, relations, facts, candidates, ontology] = await Promise.all([
+                needEntities ? (cache.entities.length ? Promise.resolve(cache.entities) : api.entities(500)) : Promise.resolve(null),
+                needRelations ? (cache.relations.length ? Promise.resolve(cache.relations) : api.relations(500)) : Promise.resolve(null),
+                needFacts ? (cache.facts.length ? Promise.resolve(cache.facts) : api.facts(500)) : Promise.resolve(null),
+                kind === 'duplicates' ? api.mergeCandidates('PENDING', 200) : Promise.resolve(null),
+                kind === 'ontology' ? (cache.ontology ? Promise.resolve(cache.ontology) : api.ontology()) : Promise.resolve(null),
             ]);
-            cache.entities = entities;
-            cache.relations = relations;
-            if (kind === 'facts') cache.facts = facts;
+            if (entities) cache.entities = entities;
+            if (relations) cache.relations = relations;
+            if (facts) cache.facts = facts;
+            if (candidates) cache.candidates = candidates;
+            if (ontology) cache.ontology = ontology;
             render(kind);
         } catch (e) {
             body.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
@@ -43,7 +52,11 @@ export async function mountKnowledge(root) {
         body.innerHTML = spinner();
         try {
             const [entities, relations, facts] = await Promise.all([api.entities(500), api.relations(500), api.facts(500)]);
-            cache = { entities, relations, facts };
+            cache.entities = entities;
+            cache.relations = relations;
+            cache.facts = facts;
+            if (current === 'duplicates') cache.candidates = await api.mergeCandidates('PENDING', 200);
+            if (current === 'ontology') cache.ontology = await api.ontology();
             render(current);
         } catch (e) {
             body.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
@@ -65,7 +78,9 @@ export async function mountKnowledge(root) {
 
     function render(kind) {
         if (kind === 'graph') return renderGraph();
+        if (kind === 'ontology') return renderOntology();
         abortGraph();
+        if (kind === 'duplicates') return renderDuplicates();
         const rows = filtered(cache[kind] || []);
         if (!rows.length) {
             body.innerHTML = emptyState('Пусто', 'Нет данных для отображения', 'Загрузите материалы во вкладке «Загрузка», затем обновите.');
@@ -73,15 +88,20 @@ export async function mountKnowledge(root) {
         }
         if (kind === 'entities') {
             body.innerHTML = `<div class="card flush"><div class="table-wrap"><table class="data">
-                <thead><tr><th>Сущность</th><th>Тип</th><th>Алиасы</th><th>Уверенность</th><th>Источник</th></tr></thead>
-                <tbody>${rows.map((e) => `
+                <thead><tr><th>Сущность</th><th>Тип</th><th>Онтология</th><th>Алиасы</th><th>Уверенность</th><th>Источник</th></tr></thead>
+                <tbody>${rows.map((e) => {
+                    const ontologyLabel = e.attributes?.ontologyLabel || '—';
+                    const ontologyPath = e.attributes?.ontologyPath || '';
+                    return `
                     <tr>
                         <td><strong>${esc(e.name)}</strong><div class="small muted mono">${esc(e.id)}</div></td>
                         <td>${badge(kindLabel(e.kind), 'brand')}</td>
+                        <td>${esc(ontologyLabel)}${ontologyPath ? `<div class="small muted mono">${esc(ontologyPath)}</div>` : ''}</td>
                         <td class="small muted">${esc((e.aliases || []).join(', ') || '—')}</td>
                         <td>${confCell(e.confidence)}</td>
                         <td class="small mono">${esc(e.sourceId || '—')}</td>
-                    </tr>`).join('')}</tbody></table></div></div>`;
+                    </tr>`;
+                }).join('')}</tbody></table></div></div>`;
         } else if (kind === 'facts') {
             body.innerHTML = `<div class="card flush"><div class="table-wrap"><table class="data">
                 <thead><tr><th>Субъект</th><th>Предикат</th><th>Значение</th><th>Уверенность</th><th>Дата</th></tr></thead>
@@ -104,6 +124,127 @@ export async function mountKnowledge(root) {
                         <td>${confCell(r.confidence)}</td>
                     </tr>`).join('')}</tbody></table></div></div>`;
         }
+    }
+
+    function renderDuplicates() {
+        const rows = filtered(cache.candidates || []);
+        const header = `<div class="card mb">
+            <div class="row" style="justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+                <div>
+                    <div style="font-weight:600;font-size:16px">Проверка дублей и опечаток</div>
+                    <div class="small muted">Уверенные совпадения объединяются автоматически, спорные пары ждут решения. В очереди: ${(cache.candidates || []).length}.</div>
+                </div>
+                <button class="btn sm" id="scanDuplicates">Найти дубли в базе</button>
+            </div>
+        </div>`;
+        if (!rows.length) {
+            body.innerHTML = header + emptyState('Дублей нет', 'Очередь проверки пуста',
+                'Нажмите «Найти дубли в базе» или загрузите новые материалы — система проверит написания и онтологию.');
+            wireDuplicateActions();
+            return;
+        }
+        body.innerHTML = header + `<div class="card flush"><div class="table-wrap"><table class="data">
+            <thead><tr><th>Новая сущность</th><th>Похожа на</th><th>Сходство</th><th>Причина</th><th>Действия</th></tr></thead>
+            <tbody>${rows.map((c) => `
+                <tr>
+                    <td><strong>${esc(c.sourceName || c.sourceEntityId)}</strong>
+                        <div class="small muted">${esc(kindLabel(c.sourceKind))} · <span class="mono">${esc(c.sourceEntityId)}</span></div></td>
+                    <td><strong>${esc(c.targetName || c.targetEntityId)}</strong>
+                        <div class="small muted">${esc(kindLabel(c.targetKind))} · <span class="mono">${esc(c.targetEntityId)}</span></div></td>
+                    <td>${pct(c.score)}%</td>
+                    <td class="small muted">${esc(c.reason || '')}</td>
+                    <td>
+                        <div class="row" style="gap:6px;flex-wrap:wrap">
+                            <button class="btn sm" data-merge-action="approve" data-id="${esc(c.id)}">Объединить</button>
+                            <button class="btn ghost sm" data-merge-action="reject" data-id="${esc(c.id)}">Разные</button>
+                        </div>
+                    </td>
+                </tr>`).join('')}</tbody></table></div></div>`;
+        wireDuplicateActions();
+    }
+
+    function wireDuplicateActions() {
+        const scan = body.querySelector('#scanDuplicates');
+        if (scan) {
+            scan.addEventListener('click', async () => {
+                scan.disabled = true;
+                scan.textContent = 'Поиск...';
+                try {
+                    await api.scanMergeCandidates();
+                    await refresh();
+                } catch (e) {
+                    scan.disabled = false;
+                    scan.textContent = 'Найти дубли в базе';
+                    const notice = document.createElement('div');
+                    notice.className = 'notice err';
+                    notice.style.marginBottom = '12px';
+                    notice.textContent = e.message;
+                    body.prepend(notice);
+                }
+            });
+        }
+        body.querySelectorAll('[data-merge-action]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const action = btn.dataset.mergeAction;
+                const id = btn.dataset.id;
+                body.querySelectorAll('[data-merge-action], #scanDuplicates').forEach((b) => { b.disabled = true; });
+                try {
+                    if (action === 'approve') {
+                        await api.approveMergeCandidate(id);
+                    } else {
+                        await api.rejectMergeCandidate(id);
+                    }
+                    await refresh();
+                } catch (e) {
+                    body.querySelectorAll('[data-merge-action], #scanDuplicates').forEach((b) => { b.disabled = false; });
+                    const notice = document.createElement('div');
+                    notice.className = 'notice err';
+                    notice.style.marginBottom = '12px';
+                    notice.textContent = e.message;
+                    body.prepend(notice);
+                }
+            });
+        });
+    }
+
+    function renderOntology() {
+        const o = cache.ontology;
+        if (!o) {
+            body.innerHTML = emptyState('Онтология недоступна', 'Нет данных', 'Обновите страницу.');
+            return;
+        }
+        const need = (filter.value || '').trim().toLowerCase();
+        const matches = (value) => !need || JSON.stringify(value).toLowerCase().includes(need);
+        const classes = (o.classes || []).filter(matches);
+        const relations = (o.relations || []).filter(matches);
+        const terms = (o.terms || []).filter(matches);
+        body.innerHTML = `
+            <div class="card mb">
+                <div style="font-weight:600;font-size:16px">Онтология · версия ${esc(o.version || '—')}</div>
+                <div class="small muted" style="margin-top:4px">${esc(o.description || '')}</div>
+                <div class="small muted" style="margin-top:6px">Классов: ${(o.classes || []).length} · Терминов: ${(o.terms || []).length} · Типов связей: ${(o.relations || []).length}</div>
+            </div>
+            <div class="card flush mb"><div class="table-wrap"><table class="data">
+                <thead><tr><th>Класс</th><th>Название</th><th>Родитель</th><th>Тип сущности</th><th>Путь</th></tr></thead>
+                <tbody>${classes.map((c) => `
+                    <tr><td class="mono">${esc(c.id)}</td><td>${esc(c.label)}</td><td class="mono">${esc(c.parent || '—')}</td>
+                        <td>${badge(kindLabel(c.kind), 'brand')}</td><td class="small muted mono">${esc(c.path || c.id)}</td></tr>`).join('')}</tbody>
+            </table></div></div>
+            <div class="card flush mb"><div class="table-wrap"><table class="data">
+                <thead><tr><th>Термин</th><th>Класс</th><th>Тип</th><th>Синонимы и варианты</th></tr></thead>
+                <tbody>${terms.map((t) => `
+                    <tr><td><strong>${esc(t.canonical)}</strong></td><td class="mono">${esc(t.classId)}</td>
+                        <td>${badge(kindLabel(t.kind), 'brand')}</td>
+                        <td class="small muted">${esc((t.aliases || []).join(', ') || '—')}</td></tr>`).join('')}</tbody>
+            </table></div></div>
+            <div class="card flush"><div class="table-wrap"><table class="data">
+                <thead><tr><th>Связь</th><th>Название</th><th>Тип</th><th>Домен</th><th>Диапазон</th></tr></thead>
+                <tbody>${relations.map((r) => `
+                    <tr><td class="mono">${esc(r.id)}</td><td>${esc(r.label || '—')}</td>
+                        <td>${badge(kindLabel(r.kind), 'brand')}</td>
+                        <td class="small muted">${esc((r.domains || []).join(', ') || '—')}</td>
+                        <td class="small muted">${esc((r.ranges || []).join(', ') || '—')}</td></tr>`).join('')}</tbody>
+            </table></div></div>`;
     }
 
     function colorFor(kind) {
@@ -501,6 +642,7 @@ export async function mountKnowledge(root) {
                     <div>
                       <div style="font-weight:700;font-size:15px">${esc(node.name || node.id)}</div>
                       <div class="small muted">Тип: ${esc(kindLabel(node.kind))} · ID: <span class="mono">${esc(node.id)}</span></div>
+                      ${node.attributes?.ontologyLabel ? `<div class="small muted">Онтология: ${esc(node.attributes.ontologyLabel)}${node.attributes.ontologyPath ? ` · <span class="mono">${esc(node.attributes.ontologyPath)}</span>` : ''}</div>` : ''}
                       ${node.sourceId ? `<div class="small muted">Источник: <span class="mono">${esc(node.sourceId)}</span></div>` : ''}
                     </div>
                     <div>${confCell(node.confidence ?? 0)}</div>

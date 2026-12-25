@@ -1,0 +1,363 @@
+{
+  "version": "1.0.0",
+  "language": "ru",
+  "description": "Базовая онтология сущностей и типов связей для Enterprise Memory. Расширяется внешним JSON-файлом через memory.ontology.path.",
+  "classes": [
+    {
+      "id": "ENTITY",
+      "label": "Сущность",
+      "parent": null,
+      "entityKind": "OTHER",
+      "description": "Корневой класс онтологии"
+    },
+    {
+      "id": "AGENT",
+      "label": "Агент",
+      "parent": "ENTITY",
+      "entityKind": "OTHER",
+      "description": "Люди, организации, роли и другие действующие лица"
+    },
+    {
+      "id": "PERSON",
+      "label": "Человек",
+      "parent": "AGENT",
+      "entityKind": "PERSON"
+    },
+    {
+      "id": "ORGANIZATION",
+      "label": "Организация",
+      "parent": "AGENT",
+      "entityKind": "ORGANIZATION"
+    },
+    {
+      "id": "ROLE",
+      "label": "Роль или группа",
+      "parent": "AGENT",
+      "entityKind": "ROLE",
+      "description": "Профессии, занятия и обобщённые группы людей: охотники, рыбаки, директора"
+    },
+    {
+      "id": "PLACE",
+      "label": "Место",
+      "parent": "ENTITY",
+      "entityKind": "LOCATION"
+    },
+    {
+      "id": "WATER_BODY",
+      "label": "Водоём",
+      "parent": "PLACE",
+      "entityKind": "LOCATION"
+    },
+    {
+      "id": "LIVING_THING",
+      "label": "Живое существо",
+      "parent": "ENTITY",
+      "entityKind": "PRODUCT"
+    },
+    {
+      "id": "ANIMAL",
+      "label": "Животное",
+      "parent": "LIVING_THING",
+      "entityKind": "PRODUCT"
+    },
+    {
+      "id": "FISH",
+      "label": "Рыба",
+      "parent": "ANIMAL",
+      "entityKind": "PRODUCT"
+    },
+    {
+      "id": "PLANT",
+      "label": "Растение",
+      "parent": "LIVING_THING",
+      "entityKind": "PRODUCT"
+    },
+    {
+      "id": "NATURAL_OBJECT",
+      "label": "Природный объект",
+      "parent": "ENTITY",
+      "entityKind": "OTHER"
+    },
+    {
+      "id": "EVENT",
+      "label": "Событие или явление",
+      "parent": "ENTITY",
+      "entityKind": "OTHER"
+    },
+    {
+      "id": "ACTIVITY",
+      "label": "Занятие или деятельность",
+      "parent": "EVENT",
+      "entityKind": "OTHER"
+    },
+    {
+      "id": "SEASON",
+      "label": "Сезон или время",
+      "parent": "EVENT",
+      "entityKind": "DATE"
+    },
+    {
+      "id": "DOCUMENT",
+      "label": "Документ",
+      "parent": "ENTITY",
+      "entityKind": "DOCUMENT"
+    },
+    {
+      "id": "CONTRACT",
+      "label": "Договор",
+      "parent": "DOCUMENT",
+      "entityKind": "CONTRACT"
+    },
+    {
+      "id": "DATE",
+      "label": "Дата",
+      "parent": "ENTITY",
+      "entityKind": "DATE"
+    },
+    {
+      "id": "MONEY",
+      "label": "Денежная сумма",
+      "parent": "ENTITY",
+      "entityKind": "MONEY"
+    },
+    {
+      "id": "PRODUCT",
+      "label": "Продукт или предмет",
+      "parent": "ENTITY",
+      "entityKind": "PRODUCT"
+    }
+  ],
+  "terms": [
+    {
+      "canonical": "карась",
+      "class": "FISH",
+      "entityKind": "PRODUCT",
+      "aliases": ["карсь", "караси", "карася", "карасей", "карасю", "карасем", "карасе"]
+    },
+    {
+      "canonical": "щука",
+      "class": "FISH",
+      "entityKind": "PRODUCT",
+      "aliases": ["щуки", "щуку", "щукой", "щуке", "щук"]
+    },
+    {
+      "canonical": "окунь",
+      "class": "FISH",
+      "entityKind": "PRODUCT",
+      "aliases": ["окуня", "окуню", "окуня", "окуней", "окуни"]
+    },
+    {
+      "canonical": "лещ",
+      "class": "FISH",
+      "entityKind": "PRODUCT",
+      "aliases": ["леща", "лещу", "лещом", "леще", "лещи", "лещей"]
+    },
+    {
+      "canonical": "сазан",
+      "class": "FISH",
+      "entityKind": "PRODUCT",
+      "aliases": ["сазана", "сазану", "сазаном", "сазане", "сазаны"]
+    },
+    {
+      "canonical": "судак",
+      "class": "FISH",
+      "entityKind": "PRODUCT",
+      "aliases": ["судака", "судаку", "судаком", "судаке", "судаки"]
+    },
+    {
+      "canonical": "зайцы",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["заяц", "зайца", "зайцу", "зайцем", "зайце", "зайцев", "зайцам", "зайцами", "зайцах"]
+    },
+    {
+      "canonical": "лисы",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["лиса", "лисы", "лису", "лисой", "лисе", "лис", "лисам", "лисами", "лисах"]
+    },
+    {
+      "canonical": "волки",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["волк", "волка", "волку", "волком", "волке", "волков", "волкам", "волками", "волках"]
+    },
+    {
+      "canonical": "медведи",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["медведь", "медведя", "медведю", "медведем", "медведе", "медведей", "медведям", "медведями", "медведях"]
+    },
+    {
+      "canonical": "косули",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["косуля", "косулю", "косулей", "косуле", "косуль", "косулям", "косулями", "косулях"]
+    },
+    {
+      "canonical": "олени",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["олень", "оленя", "оленю", "оленем", "олене", "оленей", "оленям", "оленями", "оленях"]
+    },
+    {
+      "canonical": "лоси",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["лось", "лося", "лосю", "лосем", "лосе", "лосей", "лосям", "лосями", "лосях"]
+    },
+    {
+      "canonical": "птицы",
+      "class": "ANIMAL",
+      "entityKind": "PRODUCT",
+      "aliases": ["птица", "птицу", "птицей", "птице", "птиц", "птицам", "птицами", "птицах"]
+    },
+    {
+      "canonical": "пруды",
+      "class": "WATER_BODY",
+      "entityKind": "LOCATION",
+      "aliases": ["пруд", "пруда", "пруду", "прудом", "пруде", "прудов", "прудам", "прудами", "прудах"]
+    },
+    {
+      "canonical": "ручьи",
+      "class": "WATER_BODY",
+      "entityKind": "LOCATION",
+      "aliases": ["ручей", "ручья", "ручью", "ручьем", "ручье", "ручьёв", "ручьев", "ручьям", "ручьями", "ручьях"]
+    },
+    {
+      "canonical": "реки",
+      "class": "WATER_BODY",
+      "entityKind": "LOCATION",
+      "aliases": ["река", "реку", "рекой", "реке", "рек", "рекам", "реками", "реках"]
+    },
+    {
+      "canonical": "болота",
+      "class": "WATER_BODY",
+      "entityKind": "LOCATION",
+      "aliases": ["болото", "болоту", "болотом", "болоте", "болот", "болотом", "болотам", "болотами", "болотах"]
+    },
+    {
+      "canonical": "леса",
+      "class": "PLACE",
+      "entityKind": "LOCATION",
+      "aliases": ["лес", "леса", "лесу", "лесом", "лесе", "лесов", "лесам", "лесами", "лесах"]
+    },
+    {
+      "canonical": "охотники",
+      "class": "ROLE",
+      "entityKind": "ROLE",
+      "aliases": ["охотник", "охотника", "охотнику", "охотником", "охотнике", "охотников", "охотникам", "охотниками", "охотниках"]
+    },
+    {
+      "canonical": "рыбаки",
+      "class": "ROLE",
+      "entityKind": "ROLE",
+      "aliases": ["рыбак", "рыбака", "рыбаку", "рыбаком", "рыбаке", "рыбаков", "рыбакам", "рыбаками", "рыбаках"]
+    },
+    {
+      "canonical": "охота",
+      "class": "ACTIVITY",
+      "entityKind": "OTHER",
+      "aliases": ["охоты", "охоте", "охоту", "охотой", "охотою"]
+    },
+    {
+      "canonical": "рыбалка",
+      "class": "ACTIVITY",
+      "entityKind": "OTHER",
+      "aliases": ["рыбалки", "рыбалке", "рыбалку", "рыбалкой", "рыбалкою"]
+    },
+    {
+      "canonical": "сезон охоты",
+      "class": "EVENT",
+      "entityKind": "OTHER",
+      "aliases": ["сезона охоты", "сезону охоты", "сезоном охоты", "сезоне охоты", "сезоны охоты", "сезонов охоты"]
+    },
+    {
+      "canonical": "осень",
+      "class": "SEASON",
+      "entityKind": "DATE",
+      "aliases": ["осени", "осенью"]
+    },
+    {
+      "canonical": "зима",
+      "class": "SEASON",
+      "entityKind": "DATE",
+      "aliases": ["зимы", "зиму", "зимой", "зимою"]
+    },
+    {
+      "canonical": "весна",
+      "class": "SEASON",
+      "entityKind": "DATE",
+      "aliases": ["весны", "весну", "весной", "весною"]
+    },
+    {
+      "canonical": "лето",
+      "class": "SEASON",
+      "entityKind": "DATE",
+      "aliases": ["лета", "лету", "летом", "лете"]
+    },
+    {
+      "canonical": "генеральный директор",
+      "class": "ROLE",
+      "entityKind": "ROLE",
+      "aliases": ["генерального директора", "генеральному директору", "генеральным директором", "генеральном директоре"]
+    },
+    {
+      "canonical": "устав",
+      "class": "DOCUMENT",
+      "entityKind": "DOCUMENT",
+      "aliases": ["устава", "уставу", "уставом", "уставе"]
+    }
+  ],
+  "relations": [
+    {
+      "id": "HUNTS",
+      "label": "охотится на",
+      "kind": "RELATED_TO",
+      "domains": ["ROLE", "PERSON"],
+      "ranges": ["ANIMAL"]
+    },
+    {
+      "id": "LIVES_IN",
+      "label": "обитает в",
+      "kind": "RELATED_TO",
+      "domains": ["ANIMAL", "FISH", "PLANT"],
+      "ranges": ["PLACE", "WATER_BODY"]
+    },
+    {
+      "id": "FLOWS_INTO",
+      "label": "впадает в",
+      "kind": "RELATED_TO",
+      "domains": ["WATER_BODY"],
+      "ranges": ["WATER_BODY"]
+    },
+    {
+      "id": "PART_OF",
+      "label": "часть",
+      "kind": "RELATED_TO",
+      "domains": ["ENTITY"],
+      "ranges": ["ENTITY"]
+    },
+    {
+      "id": "PARTY_TO",
+      "label": "сторона договора",
+      "kind": "PARTY_TO",
+      "domains": ["ORGANIZATION", "PERSON"],
+      "ranges": ["CONTRACT"]
+    },
+    {
+      "id": "WORKS_FOR",
+      "label": "работает в",
+      "kind": "WORKS_FOR",
+      "domains": ["PERSON", "ROLE"],
+      "ranges": ["ORGANIZATION"]
+    },
+    {
+      "id": "RELATED_TO",
+      "label": "связано с",
+      "kind": "RELATED_TO",
+      "domains": ["ENTITY"],
+      "ranges": ["ENTITY"]
+    }
+  ]
+}

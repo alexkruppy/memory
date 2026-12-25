@@ -70,6 +70,14 @@ public class InMemoryVectorIndex implements VectorIndexPort {
     }
 
     @Override
+    public void delete(String tenantId, String itemId) {
+        Map<String, Item> bucket = byTenant.get(tenantId);
+        if (bucket != null) {
+            bucket.remove(itemId);
+        }
+    }
+
+    @Override
     public void deleteAll(String tenantId) {
         byTenant.remove(tenantId);
     }

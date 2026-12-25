@@ -19,6 +19,8 @@ public interface VectorIndexPort {
 
     void deleteByContent(String tenantId, String contentId);
 
+    void delete(String tenantId, String itemId);
+
     void deleteAll(String tenantId);
 
     /** Результат векторного поиска. */

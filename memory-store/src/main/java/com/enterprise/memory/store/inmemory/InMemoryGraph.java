@@ -47,6 +47,30 @@ public class InMemoryGraph implements GraphPort {
     }
 
     @Override
+    public void deleteEntity(String tenantId, String entityId) {
+        Map<String, MemoryEntity> bucket = entities.get(tenantId);
+        if (bucket != null) {
+            bucket.remove(entityId);
+        }
+        List<EntityRelation> bucketRelations = relations.get(tenantId);
+        if (bucketRelations != null) {
+            bucketRelations.removeIf(r -> entityId.equals(r.fromEntityId()) || entityId.equals(r.toEntityId()));
+        }
+        Map<String, Set<String>> adj = adjacency.get(tenantId);
+        if (adj != null) {
+            Set<String> neighbors = adj.remove(entityId);
+            if (neighbors != null) {
+                for (String neighbor : neighbors) {
+                    Set<String> reverse = adj.get(neighbor);
+                    if (reverse != null) {
+                        reverse.remove(entityId);
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
     public List<String> neighbors(String tenantId, String entityId, int depth) {
         Map<String, Set<String>> adj = adjacency.get(tenantId);
         if (adj == null || !adj.containsKey(entityId)) {

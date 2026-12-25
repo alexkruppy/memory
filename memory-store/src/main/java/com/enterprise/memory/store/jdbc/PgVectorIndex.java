@@ -87,6 +87,11 @@ public class PgVectorIndex implements VectorIndexPort {
     }
 
     @Override
+    public void delete(String tenantId, String itemId) {
+        jdbc.update("DELETE FROM memory_vector WHERE tenant_id = ? AND item_id = ?", tenantId, itemId);
+    }
+
+    @Override
     public void deleteAll(String tenantId) {
         jdbc.update("DELETE FROM memory_vector WHERE tenant_id = ?", tenantId);
     }

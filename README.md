@@ -71,6 +71,11 @@ API-ключи по умолчанию (`application.yml` → `memory.security.a
   значение передаётся с текстовым и голосовым запросом. «Новый диалог» сбрасывает температуру сессии к серверному дефолту;
   общий дефолт — `MEMORY_AI_ANSWER_TEMPERATURE` (для `openscale`/`openai` fallback — `OPENAI_TEMPERATURE`), приоритет:
   поле запроса → общая настройка → значение промпта. `GET /api/v1/meta` показывает действующие значения.
+- **Онтология и устранение дублей:** детерминированный резолвер сущностей до сохранения сводит опечатки и словоформы
+  к каноническому термину встроенной онтологии (`карсь` → `карась`), автоматически объединяет уверенные совпадения и
+  складывает спорные пары в очередь проверки. В разделе «Знания» есть вкладки «Дубли» (подтверждение/отклонение,
+  сканирование существующей базы) и «Онтология» (классы, термины, типы связей). Внешние классы и термины можно
+  подключить JSON-файлом через `memory.ontology.path` / `MEMORY_ONTOLOGY_PATH` (см. `GET /api/v1/ontology`).
 
 ### Сквозной сценарий одной командой
 
@@ -124,6 +129,11 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 | GET | `/knowledge/facts?query=&sourceId=&limit=` | Факты (поиск по частичным совпадениям) |
 | GET | `/knowledge/facts/{factId}` | Факт по id |
 | GET | `/knowledge/relations?entityId=` | Связи |
+| GET | `/knowledge/merge-candidates?status=PENDING` | Очередь кандидатов на объединение дублей |
+| POST | `/knowledge/merge-candidates/scan` | Идемпотентный поиск дублей в существующей базе |
+| POST | `/knowledge/merge-candidates/{id}/approve` · `/reject` | Подтвердить или отклонить кандидата |
+| POST | `/knowledge/entities/{sourceId}/merge/{targetId}` | Прямое объединение сущностей |
+| GET | `/ontology` | Версия, классы, термины и типы связей онтологии |
 | GET | `/search?q=&topK=&types=&entityId=&graphDepth=` | Гибридный поиск |
 | POST | `/ask` · `/ask/voice` | Ответы по памяти/свободный стиль (опц. `temperature` 0–2; голос — multipart) |
 | GET/DELETE | `/ask/history?mode=memory\|free` | История и очистка контекста выбранного режима |
@@ -142,6 +152,7 @@ curl -s -X POST "http://localhost:8080/api/v1/contract/export?format=pdf" \
 
 | Свойство | Значения по умолчанию | Профили |
 |---|---|---|
+| `memory.ontology.path` | пусто (встроенная онтология) | env `MEMORY_ONTOLOGY_PATH` — путь к внешнему JSON |
 | `memory.store.mode` | `memory` | `postgres` (`application-docker.yml`) |
 | `memory.store.vector` | `memory` | `pgvector` |
 | `memory.store.graph` | `memory` | `neo4j` (опционально) |

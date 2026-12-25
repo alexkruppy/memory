@@ -12,6 +12,9 @@ public interface GraphPort {
 
     void upsertRelation(String tenantId, EntityRelation relation);
 
+    /** Удаляет узел и все его рёбра; используется при объединении дублей. */
+    void deleteEntity(String tenantId, String entityId);
+
     /** Идентификаторы соседних сущностей на заданной глубине. */
     List<String> neighbors(String tenantId, String entityId, int depth);
 
