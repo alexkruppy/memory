@@ -32,7 +32,8 @@ export async function mountAsk(root) {
                         placeholder="Например: «Привет, как дела?» или «Какие условия оплаты согласованы с ООО «Ромашка»?»"></textarea>
                     <div class="small muted" style="margin-top:5px">Enter — отправить, Shift+Enter — новая строка.
                         Контекст каждого режима сохраняется отдельно: свободный стиль и поиск по памяти не смешиваются,
-                        поэтому можно спрашивать «а какие сроки?» и «а что ещё?».</div>
+                        поэтому можно спрашивать «а какие сроки?» и «а что ещё?».
+                        Последние сообщения показываются сверху, самые старые — снизу.</div>
                 </div>
                 <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
                     <div class="field" style="margin:0;max-width:170px">
@@ -827,16 +828,14 @@ export async function mountAsk(root) {
             return;
         }
 
-        const rows = [...history];
-        if (pending && pending.question) {
-            rows.push({ role: 'user', content: pending.question });
-        }
-        const items = rows.map((message, index) => {
+        const lastHistoryMessage = history[history.length - 1];
+        const latestAssistant = !pending && lastHistoryMessage && lastHistoryMessage.role === 'assistant'
+            ? lastHistoryMessage : null;
+        const ordered = newestFirst(history);
+        const items = ordered.map((message) => {
             const isUser = message.role === 'user';
-            const isLatestAssistant = !isUser && !pending && index === rows.length - 1;
-            const content = isUser
-                ? esc(message.content).replaceAll('\n', '<br/>')
-                : esc(message.content).replaceAll('\n', '<br/>');
+            const isLatestAssistant = !isUser && !pending && message === latestAssistant;
+            const content = esc(message.content).replaceAll('\n', '<br/>');
             return `
                 <div class="chat-msg ${isUser ? 'user' : 'assistant'}">
                     <div class="chat-role">${isUser ? 'Вы' : 'Ассистент'}</div>
@@ -851,6 +850,12 @@ export async function mountAsk(root) {
                 <div class="chat-bubble"><span class="spinner sm"></span>
                     ${esc(pending.label)} <span id="a-elapsed">0 с</span></div>
             </div>` : '';
+        const pendingQuestion = pending && pending.question ? `
+            <div class="chat-msg user">
+                <div class="chat-role">Вы</div>
+                <div class="chat-bubble">${esc(pending.question).replaceAll('\n', '<br/>')}</div>
+            </div>` : '';
+        const pendingItems = pending ? `${pendingQuestion}${thinking}` : '';
 
         const userTurns = history.filter((m) => m.role === 'user').length;
         out.innerHTML = `${errorHtml}
@@ -863,7 +868,7 @@ export async function mountAsk(root) {
                     <div class="spacer"></div>
                     <button class="btn ghost sm" id="a-clear" type="button" ${(busy || clearing || recording) ? 'disabled' : ''}>Новый диалог</button>
                 </div>
-                <div class="chat-log">${items}${thinking}</div>
+                <div class="chat-log">${pendingItems}${items}</div>
             </div>
             ${!pending ? renderLatestDetails(lastResponse) : ''}`;
         speakBtn = out.querySelector('#a-speak');
@@ -890,6 +895,10 @@ export async function mountAsk(root) {
         }
         releaseStream();
     };
+}
+
+function newestFirst(messages) {
+    return [...messages].reverse();
 }
 
 function parseTemperatureValue(raw) {
