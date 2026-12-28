@@ -2,10 +2,12 @@ package com.enterprise.memory.app.api;
 
 import com.enterprise.memory.app.api.dto.IngestTextRequest;
 import com.enterprise.memory.app.security.TenantContext;
+import com.enterprise.memory.app.service.ChannelIngestService;
 import com.enterprise.memory.app.support.AuditService;
 import com.enterprise.memory.ai.parse.JsonSupport;
 import com.enterprise.memory.domain.error.MemoryException;
 import com.enterprise.memory.domain.model.NormalizedContent;
+import com.enterprise.memory.domain.orchestration.PipelineResult;
 import com.enterprise.memory.domain.port.ContentRepository;
 import com.enterprise.memory.ingestion.IngestionService;
 import jakarta.validation.Valid;
@@ -31,11 +33,14 @@ public class ContentController {
 
     private final IngestionService ingestion;
     private final ContentRepository contents;
+    private final ChannelIngestService channelIngest;
     private final AuditService audit;
 
-    public ContentController(IngestionService ingestion, ContentRepository contents, AuditService audit) {
+    public ContentController(IngestionService ingestion, ContentRepository contents,
+                             ChannelIngestService channelIngest, AuditService audit) {
         this.ingestion = ingestion;
         this.contents = contents;
+        this.channelIngest = channelIngest;
         this.audit = audit;
     }
 
@@ -48,6 +53,14 @@ public class ContentController {
     public NormalizedContent get(@PathVariable String contentId) {
         return contents.find(TenantContext.tenantId(), contentId)
                 .orElseThrow(() -> new MemoryException("CONTENT_NOT_FOUND", "Контент не найден: " + contentId));
+    }
+
+    @PostMapping("/{contentId}/reprocess")
+    public ResponseEntity<PipelineResult> reprocess(@PathVariable String contentId) {
+        PipelineResult result = channelIngest.reprocess(TenantContext.tenantId(), contentId);
+        audit.record("CONTENT_REPROCESS", "content", contentId, result.status().name(),
+                Map.of("jobId", result.jobId()));
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping

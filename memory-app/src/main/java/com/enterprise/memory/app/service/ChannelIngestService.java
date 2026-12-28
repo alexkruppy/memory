@@ -2,6 +2,7 @@ package com.enterprise.memory.app.service;
 
 import com.enterprise.memory.app.media.FfmpegAudioExtractor;
 import com.enterprise.memory.domain.dto.ContractDraftRequest;
+import com.enterprise.memory.domain.error.MemoryException;
 import com.enterprise.memory.domain.model.NormalizedContent;
 import com.enterprise.memory.domain.model.SourceType;
 import com.enterprise.memory.domain.orchestration.PipelineRequest;
@@ -85,6 +86,15 @@ public class ChannelIngestService {
         NormalizedContent normalized = ingestion.ingestAudio(tenantId, sourceId, wavName(filename), "audio/wav",
                 wav, title, language, merged);
         return persistAndRun(normalized, "video", contract, buildContract);
+    }
+
+    public PipelineResult reprocess(String tenantId, String contentId) {
+        NormalizedContent content = contents.find(tenantId, contentId)
+                .orElseThrow(() -> new MemoryException("CONTENT_NOT_FOUND",
+                        "Content not found: " + contentId));
+        return orchestrator.run(new PipelineRequest(
+                content.tenantId(), content.sourceId(), content.sourceType(), content.title(), content.text(),
+                content.metadata(), null, false, true), content);
     }
 
     private PipelineResult persistAndRun(NormalizedContent normalized, String channel,

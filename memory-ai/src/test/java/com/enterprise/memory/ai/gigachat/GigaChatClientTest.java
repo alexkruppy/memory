@@ -28,6 +28,7 @@ class GigaChatClientTest {
     private volatile int chatStatus = 200;
     private volatile int unauthorizedOnce = 0;
     private volatile String lastChatBody;
+    private volatile String lastUserAgent;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -53,6 +54,7 @@ class GigaChatClientTest {
     private void handleChat(HttpExchange exchange) throws IOException {
         chatCalls.incrementAndGet();
         lastChatBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        lastUserAgent = exchange.getRequestHeaders().getFirst("User-Agent");
         if (unauthorizedOnce > 0) {
             unauthorizedOnce--;
             send(exchange, 401, "{\"status\":401,\"message\":\"unauthorized\"}");
@@ -150,9 +152,18 @@ class GigaChatClientTest {
             assertThat(response.content()).isEqualTo("{\"ok\":true}");
             assertThat(response.deterministic()).isFalse();
             assertThat(response.model()).isEqualTo("GigaChat-2:test");
+            assertThat(lastUserAgent).isEqualTo(GigaChatClient.USER_AGENT);
             assertThat(lastChatBody).contains("\"role\":\"system\"").contains("system-rule")
                     .contains("\"role\":\"user\"").contains("user-text").contains("\"max_tokens\":123");
         }
+    }
+
+    @Test
+    void defaultsUseNewApiBaseUrl() {
+        GigaChatSettings defaults = new GigaChatSettings(null, null, "cred", null, null,
+                -1, null, null, null, false, null);
+        assertThat(defaults.baseUrl()).isEqualTo("https://api.giga.chat/v1");
+        assertThat(defaults.authUrl()).isEqualTo("https://ngw.devices.sberbank.ru:9443/api/v2/oauth");
     }
 
     @Test

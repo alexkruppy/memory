@@ -130,7 +130,7 @@ public class AiConfiguration {
     public LlmPort gigachatLlmPort(
             @Value("${memory.ai.gigachat.auth-url:https://ngw.devices.sberbank.ru:9443/api/v2/oauth}")
             String authUrl,
-            @Value("${memory.ai.gigachat.base-url:https://gigachat.devices.sberbank.ru/api/v1}")
+            @Value("${memory.ai.gigachat.base-url:https://api.giga.chat/v1}")
             String baseUrl,
             @Value("${memory.ai.gigachat.credentials:}") String credentials,
             @Value("${memory.ai.gigachat.scope:GIGACHAT_API_PERS}") String scope,

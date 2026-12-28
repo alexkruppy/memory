@@ -37,7 +37,7 @@ public record GigaChatSettings(
             authUrl = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth";
         }
         if (baseUrl == null || baseUrl.isBlank()) {
-            baseUrl = "https://gigachat.devices.sberbank.ru/api/v1";
+            baseUrl = "https://api.giga.chat/v1";
         }
         if (scope == null || scope.isBlank()) {
             scope = "GIGACHAT_API_PERS";

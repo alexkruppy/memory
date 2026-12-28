@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class GigaChatClient implements AutoCloseable {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    static final String USER_AGENT = "TAIMGEN/1.0";
 
     private final GigaChatSettings settings;
     private final HttpClient http;
@@ -53,6 +54,7 @@ public class GigaChatClient implements AutoCloseable {
                 .timeout(settings.requestTimeout())
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
                 .header("Authorization", "Bearer " + accessToken())
                 .POST(HttpRequest.BodyPublishers.ofString(chatBody(messages, temperature, maxTokens),
                         StandardCharsets.UTF_8))
@@ -122,6 +124,7 @@ public class GigaChatClient implements AutoCloseable {
                 .timeout(settings.requestTimeout())
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .header("Accept", "application/json")
+                .header("User-Agent", USER_AGENT)
                 .header("RqUID", UUID.randomUUID().toString())
                 .header("Authorization", "Basic " + settings.credentials())
                 .POST(HttpRequest.BodyPublishers.ofString("scope=" + settings.scope(), StandardCharsets.UTF_8))
