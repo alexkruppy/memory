@@ -84,6 +84,56 @@ class KnowledgeValidatorTest {
     }
 
     @Test
+    @DisplayName("Для обычного текста без связей LLM строится цепочка RELATED_TO")
+    void synthesizesRelationsForOrdinaryText() {
+        String text = "В средней полосе России живут такие животные, как лоси, медведи, лисы, волки, зайцы, олени, косули.";
+        ExtractionPayload payload = new ExtractionPayload("ru", "Животные средней полосы", List.of(
+                new ExtractedEntity("лоси", "PRODUCT", List.of(), Map.of(), 1.0, "лоси"),
+                new ExtractedEntity("медведи", "PRODUCT", List.of(), Map.of(), 1.0, "медведи"),
+                new ExtractedEntity("лисы", "PRODUCT", List.of(), Map.of(), 1.0, "лисы"),
+                new ExtractedEntity("волки", "PRODUCT", List.of(), Map.of(), 1.0, "волки"),
+                new ExtractedEntity("зайцы", "PRODUCT", List.of(), Map.of(), 1.0, "зайцы"),
+                new ExtractedEntity("олени", "PRODUCT", List.of(), Map.of(), 1.0, "олени"),
+                new ExtractedEntity("косули", "PRODUCT", List.of(), Map.of(), 1.0, "косули")),
+                List.of(), List.of(), List.of());
+
+        KnowledgeValidator.ValidatedExtraction result = validator.validate(payload, text);
+
+        assertThat(result.payload().relations()).hasSize(6);
+        assertThat(result.payload().relations()).allSatisfy(relation -> {
+            assertThat(relation.kind()).isEqualTo(RelationKind.RELATED_TO.name());
+            assertThat(relation.quote()).isEqualTo(text);
+            assertThat(relation.confidence()).isBetween(0.0, 1.0);
+            assertThat(relation.from()).isNotEqualTo(relation.to());
+        });
+        assertThat(result.payload().relations())
+                .extracting(ExtractedRelation::from)
+                .containsExactly("лоси", "медведи", "лисы", "волки", "зайцы", "олени");
+        assertThat(result.payload().relations())
+                .extracting(ExtractedRelation::to)
+                .containsExactly("медведи", "лисы", "волки", "зайцы", "олени", "косули");
+    }
+
+    @Test
+    @DisplayName("Связь строится и при падежной форме сущности в исходном тексте")
+    void synthesizesRelationForInflectedMention() {
+        String text = "волки едят зайцев";
+        ExtractionPayload payload = new ExtractionPayload("ru", "", List.of(
+                new ExtractedEntity("волки", "PRODUCT", List.of(), Map.of(), 1.0, "волки"),
+                new ExtractedEntity("зайцы", "PRODUCT", List.of(), Map.of(), 1.0, "зайцев")),
+                List.of(), List.of(), List.of());
+
+        KnowledgeValidator.ValidatedExtraction result = validator.validate(payload, text);
+
+        assertThat(result.payload().relations()).singleElement().satisfies(relation -> {
+            assertThat(relation.from()).isEqualTo("волки");
+            assertThat(relation.to()).isEqualTo("зайцы");
+            assertThat(relation.kind()).isEqualTo(RelationKind.RELATED_TO.name());
+            assertThat(relation.quote()).isEqualTo(text);
+        });
+    }
+
+    @Test
     @DisplayName("Сводка содержит количество извлечённых элементов")
     void summaryCounts() {
         ExtractionPayload payload = new ExtractionPayload("ru", "текст", List.of(
