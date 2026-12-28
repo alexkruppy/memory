@@ -54,6 +54,9 @@ public class Neo4jGraph implements GraphPort {
 
     @Override
     public void upsertRelation(String tenantId, EntityRelation relation) {
+        if (relation.fromEntityId().equals(relation.toEntityId())) {
+            return;
+        }
         relation.kind().name(); // гарантирует не-null kind
         String relType = validateRelType(relation.kind().name());
         try (Session session = driver.session(sessionConfig)) {

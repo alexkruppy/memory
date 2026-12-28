@@ -33,6 +33,9 @@ public class InMemoryGraph implements GraphPort {
 
     @Override
     public void upsertRelation(String tenantId, EntityRelation relation) {
+        if (relation.fromEntityId().equals(relation.toEntityId())) {
+            return;
+        }
         List<EntityRelation> bucket = relations.computeIfAbsent(tenantId, k -> new ArrayList<>());
         bucket.removeIf(r -> relation.fromEntityId().equals(r.fromEntityId())
                 && relation.toEntityId().equals(r.toEntityId())

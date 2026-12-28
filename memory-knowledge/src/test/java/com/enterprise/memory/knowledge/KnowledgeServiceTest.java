@@ -8,6 +8,10 @@ import com.enterprise.memory.ai.parse.JsonSchemaValidator;
 import com.enterprise.memory.ai.prompt.PromptLibrary;
 import com.enterprise.memory.ai.resilience.RetryExecutor;
 import com.enterprise.memory.ai.validation.KnowledgeValidator;
+import com.enterprise.memory.domain.dto.ExtractedEntity;
+import com.enterprise.memory.domain.dto.ExtractedFact;
+import com.enterprise.memory.domain.dto.ExtractedRelation;
+import com.enterprise.memory.domain.dto.ExtractionPayload;
 import com.enterprise.memory.domain.model.FactKind;
 import com.enterprise.memory.domain.model.NormalizedContent;
 import com.enterprise.memory.domain.model.RelationKind;
@@ -72,6 +76,15 @@ class KnowledgeServiceTest {
         return new NormalizedContent("c1", "t1", "src-1", SourceType.DOCUMENT, "Договор 45-2024",
                 CONTRACT, "ru", java.time.Instant.parse("2026-01-01T00:00:00Z"), Map.of("department", "legal"),
                 List.of());
+    }
+
+    private NormalizedContent content(String id, String text) {
+        return new NormalizedContent(id, "t1", "src-" + id, SourceType.DOCUMENT, "Заметка",
+                text, "ru", java.time.Instant.parse("2026-01-01T00:00:00Z"), Map.of(), List.of());
+    }
+
+    private static KnowledgeValidator.ValidatedExtraction validated(ExtractionPayload payload) {
+        return new KnowledgeValidator.ValidatedExtraction(payload, List.of(), List.of());
     }
 
     @Test
@@ -156,6 +169,78 @@ class KnowledgeServiceTest {
         assertThat(relations).anyMatch(r -> r.kind() == RelationKind.PARTY_TO);
         assertThat(relations).anyMatch(r -> r.kind() == RelationKind.WORKS_FOR
                 || r.kind() == RelationKind.REPRESENTS);
+    }
+
+    @Test
+    @DisplayName("Связи строятся из фактов «субъект — действие — объект», а не из соседства слов")
+    void buildsRelationsFromFactsForEachSubject() {
+        String text = "Медведи и волки иногда едят людей.";
+        NormalizedContent c = content("c-facts", text);
+        ExtractionPayload payload = new ExtractionPayload("ru", "текст", List.of(
+                new ExtractedEntity("медведи", "OTHER", List.of(), Map.of(), 0.9, "Медведи"),
+                new ExtractedEntity("волки", "OTHER", List.of(), Map.of(), 0.9, "волки"),
+                new ExtractedEntity("люди", "PERSON", List.of(), Map.of(), 0.9, "людей")),
+                List.of(
+                        new ExtractedFact("медведи", "едят", "MISC", "людей", null, 0.9, text),
+                        new ExtractedFact("волки", "едят", "MISC", "людей", null, 0.9, text)),
+                List.of(), List.of());
+
+        KnowledgeService.PersistedResult persisted = service.persist("t1", c, validated(payload));
+
+        assertThat(persisted.relations()).isEqualTo(2);
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .allSatisfy(r -> {
+                    assertThat(r.kind()).isEqualTo(RelationKind.RELATED_TO);
+                    assertThat(r.fromEntityId()).isNotEqualTo(r.toEntityId());
+                })
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .containsExactlyInAnyOrder("медведи|люди", "волки|люди");
+        assertThat(knowledge.findAllFacts("t1", 50))
+                .allSatisfy(f -> assertThat(f.objectEntityId()).isNotBlank());
+        assertThat(graph.countRelations("t1")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("Связь из факта не дублирует явную связь и разрешает падежную форму объекта")
+    void factRelationDoesNotDuplicateExplicitRelation() {
+        String text = "Волки едят медведей, а медведи едят людей.";
+        NormalizedContent c = content("c-explicit", text);
+        ExtractionPayload payload = new ExtractionPayload("ru", "текст", List.of(
+                new ExtractedEntity("волки", "OTHER", List.of(), Map.of(), 0.9, "Волки"),
+                new ExtractedEntity("медведи", "OTHER", List.of(), Map.of(), 0.9, "медведей"),
+                new ExtractedEntity("люди", "PERSON", List.of(), Map.of(), 0.9, "людей")),
+                List.of(
+                        new ExtractedFact("волки", "едят", "MISC", "медведей", null, 0.9, text),
+                        new ExtractedFact("медведи", "едят", "MISC", "людей", null, 0.9, text)),
+                List.of(new ExtractedRelation("волки", "медведи", "RELATED_TO", 1.0, text)),
+                List.of());
+
+        KnowledgeService.PersistedResult persisted = service.persist("t1", c, validated(payload));
+
+        assertThat(persisted.relations()).isEqualTo(2);
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .containsExactlyInAnyOrder("волки|медведи", "медведи|люди");
+    }
+
+    @Test
+    @DisplayName("Связь, ставшая петлёй после разрешения вариантов сущности, не сохраняется")
+    void dropsRelationThatBecomesSelfLoopAfterResolution() {
+        String text = "Карась и карсь — одна рыба.";
+        NormalizedContent c = content("c-loop", text);
+        ExtractionPayload payload = new ExtractionPayload("ru", "текст", List.of(
+                new ExtractedEntity("карась", "OTHER", List.of(), Map.of(), 0.9, "Карась"),
+                new ExtractedEntity("карсь", "OTHER", List.of(), Map.of(), 0.9, "карсь")),
+                List.of(),
+                List.of(new ExtractedRelation("карась", "карсь", "RELATED_TO", 0.9, text)),
+                List.of());
+
+        KnowledgeService.PersistedResult persisted = service.persist("t1", c, validated(payload));
+
+        assertThat(knowledge.countEntities("t1")).isEqualTo(1);
+        assertThat(persisted.relations()).isZero();
+        assertThat(knowledge.findAllRelations("t1", 50)).isEmpty();
+        assertThat(graph.countRelations("t1")).isZero();
     }
 
     @Test

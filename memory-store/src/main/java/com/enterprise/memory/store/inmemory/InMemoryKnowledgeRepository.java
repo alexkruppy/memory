@@ -393,7 +393,7 @@ public class InMemoryKnowledgeRepository implements KnowledgeRepository {
             String fromName = fromMapped ? target.name() : relation.fromEntityName();
             String toId = toMapped ? target.id() : relation.toEntityId();
             String toName = toMapped ? target.name() : relation.toEntityName();
-            if (fromId.equals(toId) && relation.kind() == com.enterprise.memory.domain.model.RelationKind.RELATED_TO) {
+            if (fromId.equals(toId)) {
                 // Self-ссылки после объединения дубля не сохраняем как отдельное ребро.
                 continue;
             }

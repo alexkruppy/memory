@@ -26,6 +26,7 @@ import com.enterprise.memory.knowledge.ontology.Ontology;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -295,6 +296,7 @@ public class KnowledgeService {
 
         List<MemoryEntity> entities = new ArrayList<>(entitiesById.values());
         List<MemoryFact> facts = new ArrayList<>();
+        List<FactLink> factLinks = new ArrayList<>();
         for (ExtractedFact extracted : validated.payload().facts()) {
             if (extracted == null || extracted.subject() == null || extracted.predicate() == null) {
                 continue;
@@ -311,41 +313,59 @@ public class KnowledgeService {
                 }
             }
             String objectText = extracted.object() == null ? "" : extracted.object().strip();
-            String objectEntityId = null;
-            if (!objectText.isBlank()) {
-                ResolvedRef objectRef = lookupRef(refsByKey, TextSupport.canonicalize(objectText), objectText);
-                objectEntityId = objectRef == null ? null : objectRef.id();
-            }
+            ResolvedRef objectRef = lookupObjectRef(refsByKey, objectText);
+            String objectEntityId = objectRef == null ? null : objectRef.id();
             String predicate = extracted.predicate().strip();
             String discriminator = objectText.isBlank() ? nv(extracted.value(), "") : objectText;
             String id = Ids.deterministic(tenantId, "fact", subjectRef.canonical(),
                     TextSupport.canonicalize(predicate), TextSupport.canonicalize(discriminator));
-            facts.add(new MemoryFact(id, tenantId, subjectRef.id(), subjectRef.name(), predicate,
+            MemoryFact fact = new MemoryFact(id, tenantId, subjectRef.id(), subjectRef.name(), predicate,
                     com.enterprise.memory.domain.model.FactKind.fromString(extracted.kind()),
                     objectText, objectEntityId,
                     extracted.value() == null ? null : extracted.value().strip(),
                     null, null, nvl(extracted.confidence(), 0.6), content.sourceId(), Instant.now(),
-                    evidenceOf(content, extracted.quote(), extracted.confidence())));
+                    evidenceOf(content, extracted.quote(), extracted.confidence()));
+            facts.add(fact);
+            if (objectRef != null && !subjectRef.id().equals(objectRef.id())) {
+                factLinks.add(new FactLink(subjectRef, objectRef, fact));
+            }
         }
 
-        List<EntityRelation> relations = new ArrayList<>();
+        Map<String, EntityRelation> relationsById = new LinkedHashMap<>();
+        Set<String> connectedPairs = new HashSet<>();
         for (ExtractedRelation extracted : validated.payload().relations()) {
             if (extracted == null || extracted.from() == null || extracted.to() == null) {
                 continue;
             }
             ResolvedRef fromRef = lookupRef(refsByKey, TextSupport.canonicalize(extracted.from()), extracted.from());
             ResolvedRef toRef = lookupRef(refsByKey, TextSupport.canonicalize(extracted.to()), extracted.to());
-            if (fromRef == null || toRef == null) {
+            if (fromRef == null || toRef == null || fromRef.id().equals(toRef.id())) {
                 continue;
             }
-            String id = Ids.deterministic(tenantId, "relation", fromRef.canonical(),
-                    extracted.kind() == null ? "" : extracted.kind().strip().toLowerCase(Locale.ROOT),
-                    toRef.canonical());
-            relations.add(new EntityRelation(id, tenantId, fromRef.id(), fromRef.name(), toRef.id(), toRef.name(),
+            String kind = extracted.kind() == null ? "" : extracted.kind().strip().toLowerCase(Locale.ROOT);
+            String id = Ids.deterministic(tenantId, "relation", fromRef.canonical(), kind, toRef.canonical());
+            EntityRelation relation = new EntityRelation(id, tenantId, fromRef.id(), fromRef.name(),
+                    toRef.id(), toRef.name(),
                     com.enterprise.memory.domain.model.RelationKind.fromString(extracted.kind()),
                     nvl(extracted.confidence(), 0.6), evidenceOf(content, extracted.quote(), extracted.confidence()),
-                    Instant.now()));
+                    Instant.now());
+            relationsById.putIfAbsent(id, relation);
+            connectedPairs.add(pairKey(fromRef.id(), toRef.id()));
         }
+        for (FactLink link : factLinks) {
+            if (connectedPairs.contains(pairKey(link.from().id(), link.to().id()))) {
+                continue;
+            }
+            String id = Ids.deterministic(tenantId, "relation", link.from().canonical(),
+                    "related_to", link.to().canonical());
+            EntityRelation relation = new EntityRelation(id, tenantId, link.from().id(), link.from().name(),
+                    link.to().id(), link.to().name(),
+                    com.enterprise.memory.domain.model.RelationKind.RELATED_TO,
+                    link.fact().confidence(), link.fact().evidence(), link.fact().createdAt());
+            relationsById.putIfAbsent(id, relation);
+            connectedPairs.add(pairKey(link.from().id(), link.to().id()));
+        }
+        List<EntityRelation> relations = new ArrayList<>(relationsById.values());
         return new PreparedKnowledge(entities, facts, relations,
                 List.copyOf(aliasesById.values()), List.copyOf(candidatesById.values()));
     }
@@ -367,6 +387,65 @@ public class KnowledgeService {
             return ref;
         }
         return refs.get(TextSupport.canonicalize(raw));
+    }
+
+    private ResolvedRef lookupObjectRef(Map<String, ResolvedRef> refs, String objectText) {
+        if (objectText == null || objectText.isBlank()) {
+            return null;
+        }
+        ResolvedRef direct = lookupRef(refs, TextSupport.canonicalize(objectText), objectText);
+        if (direct != null) {
+            return direct;
+        }
+        Optional<Ontology.OntologyTerm> term = resolver.ontology().findTerm(objectText);
+        if (term.isPresent()) {
+            String canonical = term.get().canonical();
+            ResolvedRef byOntology = lookupRef(refs, TextSupport.canonicalize(canonical), canonical);
+            if (byOntology != null) {
+                return byOntology;
+            }
+        }
+        return lookupRefByStem(refs, objectText);
+    }
+
+    private static ResolvedRef lookupRefByStem(Map<String, ResolvedRef> refs, String raw) {
+        List<String> rawTokens = TextSupport.tokens(raw);
+        if (rawTokens.size() != 1) {
+            return null;
+        }
+        String rawStem = stemRu(rawTokens.get(0));
+        if (rawStem.length() < 3) {
+            return null;
+        }
+        Map<String, ResolvedRef> matches = new LinkedHashMap<>();
+        for (ResolvedRef ref : refs.values()) {
+            List<String> refTokens = TextSupport.tokens(ref.name());
+            if (refTokens.size() == 1 && stemRu(refTokens.get(0)).equals(rawStem)) {
+                matches.putIfAbsent(ref.id(), ref);
+            }
+        }
+        return matches.size() == 1 ? matches.values().iterator().next() : null;
+    }
+
+    private static final List<String> RU_ENDINGS = List.of(
+            "иями", "ями", "ами", "ыми", "ими", "ого", "его", "ому", "ему",
+            "ых", "их", "ую", "юю", "ая", "яя", "ое", "ее", "ые", "ие",
+            "ой", "ей", "ий", "ый", "ов", "ев", "ям", "ам", "ах", "ях",
+            "ом", "ем", "ум", "юм", "ия", "ию", "ие", "ии", "ы", "и",
+            "а", "я", "у", "ю", "е", "о", "ь");
+
+    private static String stemRu(String token) {
+        String value = TextSupport.foldYo(TextSupport.canonicalize(token));
+        for (String ending : RU_ENDINGS) {
+            if (value.endsWith(ending) && value.length() - ending.length() >= 3) {
+                return value.substring(0, value.length() - ending.length());
+            }
+        }
+        return value;
+    }
+
+    private static String pairKey(String first, String second) {
+        return first.compareTo(second) <= 0 ? first + "|" + second : second + "|" + first;
     }
 
     private static MemoryEntity mergeMemoryEntities(MemoryEntity a, MemoryEntity b) {
@@ -585,6 +664,9 @@ public class KnowledgeService {
             List<EntityRelation> relations,
             List<EntityAlias> aliases,
             List<EntityMergeCandidate> mergeCandidates) {
+    }
+
+    private record FactLink(ResolvedRef from, ResolvedRef to, MemoryFact fact) {
     }
 
     private record ResolvedRef(String id, String name, String canonical) {

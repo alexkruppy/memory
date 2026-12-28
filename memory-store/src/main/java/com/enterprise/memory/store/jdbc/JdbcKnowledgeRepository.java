@@ -561,7 +561,7 @@ public class JdbcKnowledgeRepository implements KnowledgeRepository {
             String fromName = fromMapped ? target.name() : relation.fromEntityName();
             String toId = toMapped ? target.id() : relation.toEntityId();
             String toName = toMapped ? target.name() : relation.toEntityName();
-            if (fromId.equals(toId) && relation.kind() == RelationKind.RELATED_TO) {
+            if (fromId.equals(toId)) {
                 continue;
             }
             String id = fromMapped || toMapped
