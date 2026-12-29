@@ -329,6 +329,7 @@ public class KnowledgeService {
             }
         }
 
+        enrichQuantifiedAliases(tenantId, content, entitiesById, refsByKey, aliasesById);
         List<MemoryEntity> entities = new ArrayList<>(entitiesById.values());
         List<MemoryFact> facts = new ArrayList<>();
         List<FactLink> factLinks = new ArrayList<>();
@@ -412,6 +413,98 @@ public class KnowledgeService {
         List<EntityRelation> relations = new ArrayList<>(relationsById.values());
         return new PreparedKnowledge(entities, facts, relations,
                 List.copyOf(aliasesById.values()), List.copyOf(candidatesById.values()));
+    }
+
+    /**
+     * Даже если LLM уже вернула каноническое «люди» вместо «большинство людей»,
+     * сохраняем исходную количественную форму из текста как алиас, чтобы будущие
+     * запросы и повторная обработка находили ту же сущность. Неоднозначные
+     * совпадения по стемам пропускаем.
+     */
+    private static void enrichQuantifiedAliases(String tenantId, NormalizedContent content,
+                                                Map<String, MemoryEntity> entitiesById,
+                                                Map<String, ResolvedRef> refsByKey,
+                                                Map<String, EntityAlias> aliasesById) {
+        String text = content == null ? null : content.text();
+        if (text == null || text.isBlank() || entitiesById.isEmpty()) {
+            return;
+        }
+        Map<String, List<MemoryEntity>> entitiesByStemKey = new LinkedHashMap<>();
+        int maxCoreTokens = 0;
+        for (MemoryEntity entity : entitiesById.values()) {
+            List<String> entityTokens = LexicalStems.tokens(entity.name());
+            if (entityTokens.isEmpty() || entityTokens.size() > 4
+                    || entityTokens.stream().anyMatch(token -> LexicalStems.stem(token).length() < 2)) {
+                continue;
+            }
+            entitiesByStemKey.computeIfAbsent(stemKey(entityTokens), key -> new ArrayList<>()).add(entity);
+            maxCoreTokens = Math.max(maxCoreTokens, entityTokens.size());
+        }
+        if (entitiesByStemKey.isEmpty()) {
+            return;
+        }
+
+        List<String> tokens = LexicalStems.tokens(text);
+        for (int i = 0; i < tokens.size(); i++) {
+            int prefixEnd = QuantifierNormalizer.consumePrefix(tokens, i, tokens.size());
+            if (prefixEnd == i || prefixEnd >= tokens.size()) {
+                continue;
+            }
+            for (int coreEnd = prefixEnd + 1;
+                 coreEnd <= Math.min(tokens.size(), prefixEnd + maxCoreTokens); coreEnd++) {
+                List<String> core = tokens.subList(prefixEnd, coreEnd);
+                if (core.stream().anyMatch(token -> LexicalStems.stem(token).length() < 2)) {
+                    break;
+                }
+                List<MemoryEntity> matches = entitiesByStemKey.get(stemKey(core));
+                if (matches == null) {
+                    continue;
+                }
+                List<MemoryEntity> unique = matches.stream()
+                        .collect(java.util.stream.Collectors.toMap(MemoryEntity::id, e -> e,
+                                (left, right) -> left, LinkedHashMap::new))
+                        .values().stream().toList();
+                if (unique.size() != 1) {
+                    continue;
+                }
+                MemoryEntity entity = unique.get(0);
+                String alias = String.join(" ", tokens.subList(i, coreEnd));
+                String normalizedAlias = Ontology.normalize(alias);
+                if (normalizedAlias.isBlank()
+                        || normalizedAlias.equals(Ontology.normalize(entity.name()))
+                        || normalizedAlias.equals(Ontology.normalize(entity.canonicalName()))) {
+                    i = coreEnd - 1;
+                    break;
+                }
+                LinkedHashSet<String> aliases = new LinkedHashSet<>(entity.aliases());
+                if (aliases.add(alias.strip())) {
+                    MemoryEntity updated = new MemoryEntity(entity.id(), entity.tenantId(), entity.name(),
+                            entity.canonicalName(), entity.kind(), aliases, entity.attributes(),
+                            entity.confidence(), entity.sourceId(), entity.createdAt(), entity.evidence());
+                    entitiesById.put(updated.id(), updated);
+                    ResolvedRef ref = new ResolvedRef(updated.id(), updated.name(), updated.canonicalName());
+                    registerRef(refsByKey, TextSupport.canonicalize(alias), ref, true);
+                    EntityAlias record = new EntityAlias(
+                            Ids.deterministic(tenantId, "entity-alias", updated.id(), normalizedAlias),
+                            tenantId, updated.id(), alias.strip(), normalizedAlias, content.sourceId(),
+                            updated.confidence(), Instant.now());
+                    aliasesById.putIfAbsent(record.id(), record);
+                }
+                i = coreEnd - 1;
+                break;
+            }
+        }
+    }
+
+    private static String stemKey(List<String> tokens) {
+        StringBuilder key = new StringBuilder();
+        for (String token : tokens) {
+            if (key.length() > 0) {
+                key.append('|');
+            }
+            key.append(LexicalStems.stem(token));
+        }
+        return key.toString();
     }
 
     /**

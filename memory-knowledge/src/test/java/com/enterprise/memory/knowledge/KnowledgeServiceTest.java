@@ -354,6 +354,27 @@ class KnowledgeServiceTest {
         assertThat(knowledge.findEntityByCanonicalName("t1", "большинство людей")).isEmpty();
     }
 
+    @Test
+    @DisplayName("prepare сохраняет количественную форму как алиас, даже если LLM вернула каноническое подлежащее")
+    void preparePreservesQuantifiedAliasForCanonicalLlmSubject() {
+        String text = "большинство людей живут в средней полосе россии";
+        NormalizedContent c = content("c-canonical-quantified", text);
+        ExtractionPayload payload = new ExtractionPayload("ru", "текст", List.of(
+                new ExtractedEntity("люди", "PERSON", List.of(), Map.of(), 0.9, text),
+                new ExtractedEntity("средняя полоса России", "LOCATION", List.of(), Map.of(), 0.9, text)),
+                List.of(new ExtractedFact("люди", "живут", "LOCATION",
+                        "средняя полоса России", null, 0.9, text)),
+                List.of(), List.of());
+
+        service.persist("t1", c, validated(payload));
+
+        assertThat(knowledge.findEntityByCanonicalName("t1", "люди")).get()
+                .satisfies(entity -> assertThat(entity.aliases()).contains("большинство людей"));
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .containsExactly("люди|средняя полоса России");
+    }
+
     private void seedEntity(String id, String name, EntityKind kind) {
         knowledge.saveEntities("t1", List.of(new MemoryEntity(id, "t1", name, name, kind,
                 Set.of(), Map.of(), 0.9, "seed", java.time.Instant.parse("2026-01-01T00:00:00Z"), List.of())));
