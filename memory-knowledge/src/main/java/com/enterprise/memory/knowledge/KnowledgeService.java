@@ -47,6 +47,7 @@ public class KnowledgeService {
     private final VectorIndexPort vectors;
     private final EmbeddingPort embeddings;
     private final EntityResolver resolver;
+    private final SimpleFactFallbackExtractor fallbackExtractor;
 
     /** Совместимый конструктор: используется тестами и локальными сценариями со встроенной онтологией. */
     public KnowledgeService(AiInterpreter interpreter, KnowledgeRepository knowledge, GraphPort graph,
@@ -63,6 +64,7 @@ public class KnowledgeService {
         this.vectors = vectors;
         this.embeddings = embeddings;
         this.resolver = resolver;
+        this.fallbackExtractor = new SimpleFactFallbackExtractor(knowledge, resolver.ontology());
     }
 
     /**
@@ -75,7 +77,9 @@ public class KnowledgeService {
         if (segments.size() <= 1) {
             Segment only = segments.isEmpty() ? null : segments.get(0);
             String text = only == null ? content.text() : only.text();
-            return interpreter.extract(content.sourceId(), content.sourceType(), content.title(), text, content.language());
+            KnowledgeValidator.ValidatedExtraction extracted = interpreter.extract(
+                    content.sourceId(), content.sourceType(), content.title(), text, content.language());
+            return applyFallbackIfNeeded(content, text, extracted);
         }
 
         List<KnowledgeValidator.ValidatedExtraction> parts = new ArrayList<>();
@@ -94,7 +98,7 @@ public class KnowledgeService {
                     failures.add(segment.locator() + ": пустой ответ интерпретатора");
                     continue;
                 }
-                parts.add(part);
+                parts.add(applyFallbackIfNeeded(content, text, part));
             } catch (RuntimeException e) {
                 if (firstFailure == null) {
                     firstFailure = e;
@@ -107,7 +111,9 @@ public class KnowledgeService {
             if (firstFailure != null) {
                 throw firstFailure;
             }
-            return interpreter.extract(content.sourceId(), content.sourceType(), content.title(), content.text(), content.language());
+            KnowledgeValidator.ValidatedExtraction extracted = interpreter.extract(
+                    content.sourceId(), content.sourceType(), content.title(), content.text(), content.language());
+            return applyFallbackIfNeeded(content, content.text(), extracted);
         }
         KnowledgeValidator.ValidatedExtraction merged = mergeExtractions(parts);
         if (merged == null) {
@@ -120,6 +126,35 @@ public class KnowledgeService {
         for (String failure : failures) {
             warnings.add("Сегмент пропущен при извлечении знаний: " + failure);
         }
+        return new KnowledgeValidator.ValidatedExtraction(merged.payload(), List.copyOf(warnings), merged.violations());
+    }
+
+    /**
+     * Если LLM вернула валидный JSON без фактов, пробуем детерминированно разобрать
+     * простые предложения по известным сущностям/онтологии. Fallback не создаёт
+     * связи по соседству слов: он добавляет только факт с дословной цитатой, а
+     * RELATED_TO затем выводится из этого факта в {@link #prepare}.
+     */
+    private KnowledgeValidator.ValidatedExtraction applyFallbackIfNeeded(NormalizedContent content, String text,
+                                                                          KnowledgeValidator.ValidatedExtraction original) {
+        if (original != null && original.payload() != null && !original.payload().facts().isEmpty()) {
+            return original;
+        }
+        ExtractionPayload fallbackPayload = fallbackExtractor.extract(
+                content.tenantId(), text, original == null ? null : original.payload(), content.language());
+        if (fallbackPayload == null || fallbackPayload.facts().isEmpty()) {
+            return original;
+        }
+        KnowledgeValidator.ValidatedExtraction fallbackValidated = new KnowledgeValidator.ValidatedExtraction(
+                fallbackPayload, List.of(), List.of());
+        KnowledgeValidator.ValidatedExtraction merged = original == null || original.payload() == null
+                ? fallbackValidated
+                : mergeExtractions(List.of(original, fallbackValidated));
+        if (merged == null) {
+            return original;
+        }
+        List<String> warnings = new ArrayList<>(merged.warnings());
+        warnings.add("LLM не извлекла факты; применён детерминированный разбор простых предложений");
         return new KnowledgeValidator.ValidatedExtraction(merged.payload(), List.copyOf(warnings), merged.violations());
     }
 
@@ -228,7 +263,7 @@ public class KnowledgeService {
         Map<String, EntityAlias> aliasesById = new LinkedHashMap<>();
         Map<String, EntityMergeCandidate> candidatesById = new LinkedHashMap<>();
 
-        for (ExtractedEntity extracted : validated.payload().entities()) {
+        for (ExtractedEntity extracted : normalizeQuantifiedEntities(validated.payload().entities())) {
             if (extracted == null || extracted.name() == null || extracted.name().isBlank()) {
                 continue;
             }
@@ -304,6 +339,9 @@ public class KnowledgeService {
             String subjectKey = TextSupport.canonicalize(extracted.subject());
             ResolvedRef subjectRef = lookupRef(refsByKey, subjectKey, extracted.subject());
             if (subjectRef == null) {
+                subjectRef = lookupQuantifiedRef(refsByKey, extracted.subject());
+            }
+            if (subjectRef == null) {
                 EntityResolver.Resolution resolution = resolver.resolveName(
                         tenantId, extracted.subject(), content.sourceId());
                 subjectRef = new ResolvedRef(resolution.entityId(), resolution.name(), resolution.canonicalName());
@@ -338,7 +376,13 @@ public class KnowledgeService {
                 continue;
             }
             ResolvedRef fromRef = lookupRef(refsByKey, TextSupport.canonicalize(extracted.from()), extracted.from());
+            if (fromRef == null) {
+                fromRef = lookupQuantifiedRef(refsByKey, extracted.from());
+            }
             ResolvedRef toRef = lookupRef(refsByKey, TextSupport.canonicalize(extracted.to()), extracted.to());
+            if (toRef == null) {
+                toRef = lookupQuantifiedRef(refsByKey, extracted.to());
+            }
             if (fromRef == null || toRef == null || fromRef.id().equals(toRef.id())) {
                 continue;
             }
@@ -370,6 +414,108 @@ public class KnowledgeService {
                 List.copyOf(aliasesById.values()), List.copyOf(candidatesById.values()));
     }
 
+    /**
+     * Если LLM всё же вернула и «большинство людей», и «люди» в одном ответе,
+     * сводим количественную группу к уже присутствующей в payload сущности по стемам,
+     * сохраняя исходную форму как алиас. Неоднозначные совпадения не объединяем.
+     */
+    private static List<ExtractedEntity> normalizeQuantifiedEntities(List<ExtractedEntity> entities) {
+        if (entities == null || entities.isEmpty()) {
+            return List.of();
+        }
+        List<ExtractedEntity> result = new ArrayList<>(entities.size());
+        for (int i = 0; i < entities.size(); i++) {
+            ExtractedEntity entity = entities.get(i);
+            if (entity == null || entity.name() == null || entity.name().isBlank()) {
+                result.add(entity);
+                continue;
+            }
+            Optional<String> core = QuantifierNormalizer.corePhrase(entity.name());
+            if (core.isEmpty()) {
+                result.add(entity);
+                continue;
+            }
+            ExtractedEntity equivalent = findExtractedByStem(entities, core.get(), i);
+            if (equivalent == null) {
+                result.add(entity);
+                continue;
+            }
+            LinkedHashSet<String> aliases = new LinkedHashSet<>(equivalent.aliases());
+            if (!TextSupport.canonicalize(entity.name()).equals(TextSupport.canonicalize(equivalent.name()))) {
+                aliases.add(entity.name());
+            }
+            aliases.addAll(entity.aliases());
+            Map<String, String> attributes = new LinkedHashMap<>(equivalent.attributes());
+            attributes.putAll(entity.attributes());
+            result.add(new ExtractedEntity(equivalent.name(), equivalent.kind(),
+                    List.copyOf(aliases), Map.copyOf(attributes),
+                    Math.max(nvl(equivalent.confidence()), nvl(entity.confidence())),
+                    entity.quote() != null ? entity.quote() : equivalent.quote()));
+        }
+        Map<String, ExtractedEntity> coalesced = new LinkedHashMap<>();
+        for (ExtractedEntity entity : result) {
+            if (entity == null || entity.name() == null || entity.name().isBlank()) {
+                continue;
+            }
+            String key = TextSupport.canonicalize(entity.name());
+            ExtractedEntity prior = coalesced.get(key);
+            if (prior == null) {
+                coalesced.put(key, entity);
+                continue;
+            }
+            LinkedHashSet<String> aliases = new LinkedHashSet<>(prior.aliases());
+            aliases.addAll(entity.aliases());
+            Map<String, String> attributes = new LinkedHashMap<>(prior.attributes());
+            attributes.putAll(entity.attributes());
+            EntityKind kind = EntityKind.fromString(prior.kind());
+            EntityKind otherKind = EntityKind.fromString(entity.kind());
+            if (kind == EntityKind.OTHER && otherKind != EntityKind.OTHER) {
+                kind = otherKind;
+            }
+            coalesced.put(key, new ExtractedEntity(prior.name(), kind.name(),
+                    List.copyOf(aliases), Map.copyOf(attributes),
+                    Math.max(nvl(prior.confidence()), nvl(entity.confidence())),
+                    prior.quote() != null ? prior.quote() : entity.quote()));
+        }
+        return new ArrayList<>(coalesced.values());
+    }
+
+    private static ExtractedEntity findExtractedByStem(List<ExtractedEntity> entities, String core, int excludeIndex) {
+        List<String> coreTokens = LexicalStems.tokens(core);
+        if (coreTokens.isEmpty()) {
+            return null;
+        }
+        List<String> coreStems = coreTokens.stream().map(LexicalStems::stem).toList();
+        if (coreStems.stream().anyMatch(stem -> stem.length() < 2)) {
+            return null;
+        }
+        Map<String, ExtractedEntity> matches = new LinkedHashMap<>();
+        for (int i = 0; i < entities.size(); i++) {
+            if (i == excludeIndex) {
+                continue;
+            }
+            ExtractedEntity entity = entities.get(i);
+            if (entity == null || entity.name() == null || entity.name().isBlank()) {
+                continue;
+            }
+            List<String> tokens = LexicalStems.tokens(entity.name());
+            if (tokens.size() != coreTokens.size()) {
+                continue;
+            }
+            boolean same = true;
+            for (int j = 0; j < coreTokens.size(); j++) {
+                if (!LexicalStems.stem(tokens.get(j)).equals(coreStems.get(j))) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                matches.putIfAbsent(TextSupport.canonicalize(entity.name()), entity);
+            }
+        }
+        return matches.size() == 1 ? matches.values().iterator().next() : null;
+    }
+
     private static void registerRef(Map<String, ResolvedRef> refs, String key, ResolvedRef ref, boolean keepFirst) {
         if (key == null || key.isBlank()) {
             return;
@@ -387,6 +533,18 @@ public class KnowledgeService {
             return ref;
         }
         return refs.get(TextSupport.canonicalize(raw));
+    }
+
+    private ResolvedRef lookupQuantifiedRef(Map<String, ResolvedRef> refs, String raw) {
+        Optional<String> core = QuantifierNormalizer.corePhrase(raw);
+        if (core.isEmpty()) {
+            return null;
+        }
+        ResolvedRef direct = lookupRef(refs, TextSupport.canonicalize(core.get()), core.get());
+        if (direct != null) {
+            return direct;
+        }
+        return lookupRefByStem(refs, core.get());
     }
 
     private ResolvedRef lookupObjectRef(Map<String, ResolvedRef> refs, String objectText) {
@@ -409,39 +567,32 @@ public class KnowledgeService {
     }
 
     private static ResolvedRef lookupRefByStem(Map<String, ResolvedRef> refs, String raw) {
-        List<String> rawTokens = TextSupport.tokens(raw);
-        if (rawTokens.size() != 1) {
+        List<String> rawTokens = LexicalStems.tokens(raw);
+        if (rawTokens.isEmpty()) {
             return null;
         }
-        String rawStem = stemRu(rawTokens.get(0));
-        if (rawStem.length() < 3) {
+        List<String> rawStems = rawTokens.stream().map(LexicalStems::stem).toList();
+        if (rawStems.stream().anyMatch(stem -> stem.length() < 2)) {
             return null;
         }
         Map<String, ResolvedRef> matches = new LinkedHashMap<>();
         for (ResolvedRef ref : refs.values()) {
-            List<String> refTokens = TextSupport.tokens(ref.name());
-            if (refTokens.size() == 1 && stemRu(refTokens.get(0)).equals(rawStem)) {
+            List<String> refTokens = LexicalStems.tokens(ref.name());
+            if (refTokens.size() != rawTokens.size()) {
+                continue;
+            }
+            boolean same = true;
+            for (int i = 0; i < rawTokens.size(); i++) {
+                if (!LexicalStems.stem(refTokens.get(i)).equals(rawStems.get(i))) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
                 matches.putIfAbsent(ref.id(), ref);
             }
         }
         return matches.size() == 1 ? matches.values().iterator().next() : null;
-    }
-
-    private static final List<String> RU_ENDINGS = List.of(
-            "иями", "ями", "ами", "ыми", "ими", "ого", "его", "ому", "ему",
-            "ых", "их", "ую", "юю", "ая", "яя", "ое", "ее", "ые", "ие",
-            "ой", "ей", "ий", "ый", "ов", "ев", "ям", "ам", "ах", "ях",
-            "ом", "ем", "ум", "юм", "ия", "ию", "ие", "ии", "ы", "и",
-            "а", "я", "у", "ю", "е", "о", "ь");
-
-    private static String stemRu(String token) {
-        String value = TextSupport.foldYo(TextSupport.canonicalize(token));
-        for (String ending : RU_ENDINGS) {
-            if (value.endsWith(ending) && value.length() - ending.length() >= 3) {
-                return value.substring(0, value.length() - ending.length());
-            }
-        }
-        return value;
     }
 
     private static String pairKey(String first, String second) {

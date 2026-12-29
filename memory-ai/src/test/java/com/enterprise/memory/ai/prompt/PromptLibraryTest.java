@@ -29,7 +29,7 @@ class PromptLibraryTest {
     @DisplayName("Front-matter разбирается: версия, схема, параметры")
     void parsesFrontMatter() {
         PromptTemplate template = library.get("knowledge-extraction");
-        assertThat(template.version()).isEqualTo("1.2.0");
+        assertThat(template.version()).isEqualTo("1.3.0");
         assertThat(template.schema()).isEqualTo("extraction.schema.json");
         assertThat(template.temperature()).isEqualTo(0.0);
         assertThat(template.system()).contains("JSON");
@@ -37,6 +37,8 @@ class PromptLibraryTest {
         assertThat(template.system()).contains("RELATED_TO");
         assertThat(template.system()).contains("охотники");
         assertThat(template.system()).contains("именительном падеже");
+        assertThat(template.system()).contains("большинство людей");
+        assertThat(template.system()).contains("косят траву");
         assertThat(template.user()).contains("{{content}}");
     }
 

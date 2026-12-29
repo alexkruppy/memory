@@ -12,7 +12,9 @@ import com.enterprise.memory.domain.dto.ExtractedEntity;
 import com.enterprise.memory.domain.dto.ExtractedFact;
 import com.enterprise.memory.domain.dto.ExtractedRelation;
 import com.enterprise.memory.domain.dto.ExtractionPayload;
+import com.enterprise.memory.domain.model.EntityKind;
 import com.enterprise.memory.domain.model.FactKind;
+import com.enterprise.memory.domain.model.MemoryEntity;
 import com.enterprise.memory.domain.model.NormalizedContent;
 import com.enterprise.memory.domain.model.RelationKind;
 import com.enterprise.memory.domain.model.SourceType;
@@ -241,6 +243,120 @@ class KnowledgeServiceTest {
         assertThat(persisted.relations()).isZero();
         assertThat(knowledge.findAllRelations("t1", 50)).isEmpty();
         assertThat(graph.countRelations("t1")).isZero();
+    }
+
+    @Test
+    @DisplayName("Fallback извлекает факт и связь для «люди иногда косят траву» при пустом ответе LLM")
+    void fallbackExtractsFactAndRelationForGrassSentence() {
+        seedEntity("e-people", "люди", EntityKind.PERSON);
+        seedEntity("e-grass", "трава", EntityKind.PRODUCT);
+        NormalizedContent c = content("c-grass", "люди иногда косят траву");
+
+        KnowledgeService.KnowledgeResult result = service.process("t1", c);
+
+        assertThat(result.extraction().warnings())
+                .anyMatch(w -> w.contains("детерминированный разбор"));
+        assertThat(knowledge.findAllFacts("t1", 50))
+                .anySatisfy(f -> {
+                    assertThat(f.subjectName()).isEqualTo("люди");
+                    assertThat(f.predicate()).isEqualTo("косят");
+                    assertThat(f.objectText()).isEqualTo("трава");
+                    assertThat(f.objectEntityId()).isNotBlank();
+                });
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .contains("люди|трава");
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .allSatisfy(r -> assertThat(r.fromEntityId()).isNotEqualTo(r.toEntityId()));
+    }
+
+    @Test
+    @DisplayName("Fallback нормализует «большинство людей» в «люди» и связывает с местом")
+    void fallbackNormalizesQuantifiedSubjectAndLocation() {
+        seedEntity("e-people", "люди", EntityKind.PERSON);
+        seedEntity("e-middle", "средняя полоса России", EntityKind.LOCATION);
+        NormalizedContent c = content("c-quantified", "большинство людей живут в средней полосе россии");
+
+        KnowledgeService.KnowledgeResult result = service.process("t1", c);
+
+        assertThat(knowledge.findAllFacts("t1", 50))
+                .anySatisfy(f -> {
+                    assertThat(f.subjectName()).isEqualTo("люди");
+                    assertThat(f.predicate()).isEqualTo("живут");
+                    assertThat(f.objectText()).isEqualTo("средняя полоса России");
+                    assertThat(f.objectEntityId()).isNotBlank();
+                });
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .contains("люди|средняя полоса России");
+        assertThat(knowledge.findEntityByCanonicalName("t1", "люди")).get()
+                .satisfies(entity -> assertThat(entity.aliases()).contains("большинство людей"));
+        assertThat(result.persisted().relations()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Fallback работает по онтологии без LLM: волки едят зайцев")
+    void fallbackUsesOntologyForSimpleSentence() {
+        NormalizedContent c = content("c-wolves", "Волки едят зайцев");
+
+        service.process("t1", c);
+
+        assertThat(knowledge.findAllFacts("t1", 50))
+                .anySatisfy(f -> {
+                    assertThat(f.subjectName()).isEqualTo("волки");
+                    assertThat(f.objectText()).isEqualTo("зайцы");
+                });
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .contains("волки|зайцы");
+    }
+
+    @Test
+    @DisplayName("Fallback не создаёт связь из простого соседства слов без действия")
+    void fallbackIgnoresCooccurrenceWithoutVerb() {
+        seedEntity("e-people", "люди", EntityKind.PERSON);
+        seedEntity("e-grass", "трава", EntityKind.PRODUCT);
+        NormalizedContent c = content("c-no-verb", "люди и трава");
+
+        KnowledgeService.KnowledgeResult result = service.process("t1", c);
+
+        assertThat(result.extraction().factCount()).isZero();
+        assertThat(knowledge.findAllFacts("t1", 50)).isEmpty();
+        assertThat(knowledge.findAllRelations("t1", 50)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("prepare сопоставляет количественное подлежащее и падежный объект с сущностями payload")
+    void prepareResolvesQuantifiedSubjectAndInflectedObject() {
+        String text = "большинство людей живут в средней полосе россии";
+        NormalizedContent c = content("c-prepare-quantified", text);
+        ExtractionPayload payload = new ExtractionPayload("ru", "текст", List.of(
+                new ExtractedEntity("люди", "PERSON", List.of(), Map.of(), 0.9, text),
+                new ExtractedEntity("большинство людей", "OTHER", List.of(), Map.of(), 0.8, text),
+                new ExtractedEntity("средняя полоса России", "LOCATION", List.of(), Map.of(), 0.9, text)),
+                List.of(new ExtractedFact("большинство людей", "живут", "LOCATION",
+                        "средней полосе россии", null, 0.9, text)),
+                List.of(), List.of());
+
+        KnowledgeService.PersistedResult persisted = service.persist("t1", c, validated(payload));
+
+        assertThat(persisted.relations()).isEqualTo(1);
+        assertThat(knowledge.findAllFacts("t1", 50)).singleElement().satisfies(f -> {
+            assertThat(f.subjectName()).isEqualTo("люди");
+            assertThat(f.objectText()).isEqualTo("средней полосе россии");
+            assertThat(f.objectEntityId()).isNotBlank();
+        });
+        assertThat(knowledge.findAllRelations("t1", 50))
+                .extracting(r -> r.fromEntityName() + "|" + r.toEntityName())
+                .containsExactly("люди|средняя полоса России");
+        assertThat(knowledge.findEntityByCanonicalName("t1", "люди")).get()
+                .satisfies(entity -> assertThat(entity.aliases()).contains("большинство людей"));
+        assertThat(knowledge.findEntityByCanonicalName("t1", "большинство людей")).isEmpty();
+    }
+
+    private void seedEntity(String id, String name, EntityKind kind) {
+        knowledge.saveEntities("t1", List.of(new MemoryEntity(id, "t1", name, name, kind,
+                Set.of(), Map.of(), 0.9, "seed", java.time.Instant.parse("2026-01-01T00:00:00Z"), List.of())));
     }
 
     @Test

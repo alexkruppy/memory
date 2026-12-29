@@ -95,6 +95,26 @@ class EntityResolverTest {
         assertThat(other.entityId()).isNotEqualTo(first.entityId());
     }
 
+    @Test
+    @DisplayName("Количественная группа «большинство людей» привязывается к существующей сущности «люди»")
+    void quantifiedGroupResolvesToExistingEntityAndAddsAlias() {
+        var people = resolver.resolve(TENANT, extracted("люди", "PERSON"), "src-1", "");
+        save(people);
+
+        var quantified = resolver.resolve(TENANT,
+                new ExtractedEntity("большинство людей", "OTHER", List.of(), Map.of(), 0.8,
+                        "большинство людей живут в средней полосе"),
+                "src-2", "большинство людей живут в средней полосе");
+
+        assertThat(quantified.created()).isFalse();
+        assertThat(quantified.entityId()).isEqualTo(people.entityId());
+        assertThat(quantified.name()).isEqualTo("люди");
+        assertThat(quantified.newAliases()).contains("большинство людей");
+        assertThat(quantified.aliasesToSave()).extracting("normalizedAlias")
+                .contains("большинство людей");
+        assertThat(quantified.matchReason()).contains("количественной группы");
+    }
+
     private void save(EntityResolver.Resolution resolution) {
         MemoryEntity entity = new MemoryEntity(resolution.entityId(), TENANT, resolution.name(),
                 resolution.canonicalName(), resolution.kind(), resolution.newAliases(),

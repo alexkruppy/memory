@@ -53,6 +53,70 @@ public class EntityResolver {
         String rawCanonical = TextSupport.canonicalize(rawName);
         EntityKind rawKind = EntityKind.fromString(extracted.kind());
         double confidence = clamp(extracted.confidence());
+        List<MemoryEntity> existingEntities = knowledge.findEntities(tenantId, MAX_CANDIDATES);
+
+        Optional<String> quantifiedCore = QuantifierNormalizer.corePhrase(rawName);
+        if (quantifiedCore.isPresent()) {
+            String core = quantifiedCore.get();
+            Optional<Ontology.OntologyTerm> coreTermOpt = ontology.findTerm(core);
+            EntityKind coreKind = coreTermOpt.map(Ontology.OntologyTerm::kind).orElse(rawKind);
+            String coreClass = coreTermOpt.map(Ontology.OntologyTerm::classId).orElse(null);
+            MemoryEntity quantifiedMatch = findUniqueByStem(existingEntities, core, coreKind, coreClass);
+            if (quantifiedMatch != null) {
+                EntityKind ontologyKind = coreTermOpt.map(Ontology.OntologyTerm::kind)
+                        .orElse(quantifiedMatch.kind());
+                Map<String, String> ontologyAttributes = coreTermOpt
+                        .map(term -> ontology.metadata(term.classId(), term.canonical()))
+                        .orElse(quantifiedMatch.attributes());
+                return existingResolution(tenantId, sourceId, rawName, rawCanonical, quantifiedMatch,
+                        ontologyKind, ontologyAttributes, extracted, false, 0.95,
+                        "нормализация количественной группы: «" + rawName + "» → «"
+                                + quantifiedMatch.name() + "»", null);
+            }
+            if (coreTermOpt.isPresent()) {
+                Ontology.OntologyTerm term = coreTermOpt.get();
+                String canonicalName = term.canonical();
+                String canonicalKey = TextSupport.canonicalize(canonicalName);
+                Map<String, String> ontologyAttributes = ontology.metadata(term.classId(), canonicalName);
+                Optional<MemoryEntity> exactCore = existingEntities.stream()
+                        .filter(e -> (canonicalKey.equals(e.canonicalName())
+                                || Ontology.normalize(canonicalName).equals(Ontology.normalize(e.name())))
+                                && compatible(e, term.kind(), term.classId()))
+                        .findFirst();
+                if (exactCore.isPresent()) {
+                    return existingResolution(tenantId, sourceId, rawName, rawCanonical, exactCore.get(),
+                            term.kind(), ontologyAttributes, extracted, false, 0.95,
+                            "нормализация количественной группы: «" + rawName + "» → «"
+                                    + exactCore.get().name() + "»", null);
+                }
+                return newResolution(tenantId, sourceId, rawName, rawCanonical,
+                        Ids.deterministic(tenantId, "entity", canonicalKey), canonicalName, canonicalKey,
+                        term.kind(), ontologyAttributes, null, true, confidence, extracted, 0.95,
+                        "нормализация количественной группы: «" + rawName + "» → «"
+                                + canonicalName + "»", null, true);
+            }
+            String canonicalCore = QuantifierNormalizer.canonicalizeCore(core);
+            if (!canonicalCore.isBlank()) {
+                String canonicalKey = TextSupport.canonicalize(canonicalCore);
+                Optional<MemoryEntity> exactCore = existingEntities.stream()
+                        .filter(e -> canonicalKey.equals(e.canonicalName())
+                                && compatible(e, rawKind, ontology.classForKind(rawKind).id()))
+                        .findFirst();
+                if (exactCore.isPresent()) {
+                    return existingResolution(tenantId, sourceId, rawName, rawCanonical, exactCore.get(),
+                            rawKind, exactCore.get().attributes(), extracted, false, 0.95,
+                            "нормализация количественной группы: «" + rawName + "» → «"
+                                    + exactCore.get().name() + "»", null);
+                }
+                Ontology.OntologyClass ontologyClass = ontology.classForKind(rawKind);
+                return newResolution(tenantId, sourceId, rawName, rawCanonical,
+                        Ids.deterministic(tenantId, "entity", canonicalKey), canonicalCore, canonicalKey,
+                        rawKind, ontology.metadata(ontologyClass.id(), null), null, true,
+                        confidence, extracted, 0.9,
+                        "нормализация количественной группы: «" + rawName + "» → «"
+                                + canonicalCore + "»", null, true);
+            }
+        }
 
         Optional<Ontology.OntologyTerm> termOpt = ontology.findTerm(rawName);
         String canonicalDisplay;
@@ -79,8 +143,6 @@ public class EntityResolver {
             ontologyAttributes = ontology.metadata(cls.id(), null);
             ontologyCorrected = false;
         }
-
-        List<MemoryEntity> existingEntities = knowledge.findEntities(tenantId, MAX_CANDIDATES);
 
         // 1. Точный алиас или точное каноническое имя.
         Optional<MemoryEntity> exact = findExactMatch(tenantId, existingEntities, normalizedRaw, canonicalKey,
@@ -133,6 +195,54 @@ public class EntityResolver {
         ExtractedEntity extracted = new ExtractedEntity(rawName == null ? "" : rawName.strip(),
                 EntityKind.OTHER.name(), List.of(), Map.of(), 0.4, null);
         return resolve(tenantId, extracted, sourceId, "");
+    }
+
+    private MemoryEntity findUniqueByStem(List<MemoryEntity> existingEntities, String corePhrase,
+                                          EntityKind kind, String ontologyClassId) {
+        List<String> coreTokens = LexicalStems.tokens(corePhrase);
+        if (coreTokens.isEmpty()) {
+            return null;
+        }
+        List<String> coreStems = coreTokens.stream().map(LexicalStems::stem).toList();
+        if (coreStems.stream().anyMatch(stem -> stem.length() < 2)) {
+            return null;
+        }
+        Map<String, MemoryEntity> matches = new LinkedHashMap<>();
+        for (MemoryEntity entity : existingEntities) {
+            List<String> keys = new ArrayList<>();
+            keys.add(entity.name());
+            keys.add(entity.canonicalName());
+            keys.addAll(entity.aliases());
+            for (String key : keys) {
+                List<String> keyTokens = LexicalStems.tokens(key);
+                if (keyTokens.size() != coreTokens.size()) {
+                    continue;
+                }
+                boolean same = true;
+                for (int i = 0; i < coreTokens.size(); i++) {
+                    if (!LexicalStems.stem(keyTokens.get(i)).equals(coreStems.get(i))) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same) {
+                    matches.putIfAbsent(entity.id(), entity);
+                    break;
+                }
+            }
+        }
+        if (matches.size() == 1) {
+            return matches.values().iterator().next();
+        }
+        if (matches.size() > 1) {
+            List<MemoryEntity> compatibleMatches = matches.values().stream()
+                    .filter(entity -> compatible(entity, kind, ontologyClassId))
+                    .toList();
+            if (compatibleMatches.size() == 1) {
+                return compatibleMatches.get(0);
+            }
+        }
+        return null;
     }
 
     private Optional<MemoryEntity> findExactMatch(String tenantId, List<MemoryEntity> existingEntities,
