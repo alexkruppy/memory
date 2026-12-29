@@ -126,6 +126,7 @@ class EntityResolverTest {
         assertThat(role.created()).isFalse();
         assertThat(role.entityId()).isEqualTo(people.entityId());
         assertThat(role.kind()).isEqualTo(EntityKind.PERSON);
+        assertThat(role.ontologyAttributes()).containsEntry(Ontology.ATTR_CLASS, "PERSON");
         assertThat(role.matchReason()).contains("точное совпадение");
     }
 

@@ -356,8 +356,14 @@ public class EntityResolver {
                                           EntityMergeCandidate candidate) {
         EntityKind effectiveKind = existing.kind() == EntityKind.OTHER && ontologyKind != EntityKind.OTHER
                 ? ontologyKind : existing.kind();
+        Map<String, String> effectiveAttributes = ontologyAttributes;
+        if (existing.kind() != EntityKind.OTHER && effectiveKind != ontologyKind) {
+            effectiveAttributes = existing.attributes().isEmpty()
+                    ? ontology.metadata(ontology.classForKind(effectiveKind).id(), null)
+                    : existing.attributes();
+        }
         return newResolution(tenantId, sourceId, rawName, rawCanonical, existing.id(), existing.name(),
-                existing.canonicalName(), effectiveKind, ontologyAttributes, existing, ontologyCorrected,
+                existing.canonicalName(), effectiveKind, effectiveAttributes, existing, ontologyCorrected,
                 clamp(extracted.confidence()), extracted, score, reason, candidate, false);
     }
 
