@@ -1,5 +1,7 @@
 .git
 .tools
+.env
+.env.*
 **/target
 *.iml
 *.log

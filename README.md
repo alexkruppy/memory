@@ -30,6 +30,43 @@ WebSocket · встроенный веб-интерфейс (SPA).
 
 ## Быстрый старт
 
+### Docker / GitHub (рекомендуется для развёртывания)
+
+В репозитории есть весь стек: `Dockerfile`, `docker-compose.yml` (PostgreSQL + pgvector, Neo4j,
+Whisper, Silero TTS, приложение и HTTPS-прокси Caddy), `deploy/.env.example`, скрипты
+`deploy/up.sh` и `deploy/verify.sh`.
+
+```bash
+git clone https://github.com/alexkruppy/memory.git
+cd memory
+
+# Создаст .env с безопасными паролями/ключами и поднимет весь стек
+./deploy/up.sh --build
+
+# Проверка (нужны curl и jq)
+./deploy/verify.sh
+```
+
+Либо вручную:
+
+```bash
+cp deploy/.env.example .env
+nano .env   # смените changeme-*, при необходимости CADDY_SITE_ADDRESS/CADDY_DEFAULT_SNI
+./deploy/up.sh --build
+```
+
+После запуска:
+- HTTP (API и SPA): `http://localhost:8080/`
+- HTTPS (Caddy, внутренний CA): `https://<IP-хоста>/` и `https://<IP-хоста>:8443/`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- Логин: `admin` / пароль из `ADMIN_PASSWORD` в `.env`.
+
+`.env` не коммитится в Git и создаётся автоматически при первом запуске `up.sh`.
+Подробности, HTTPS-сертификат Caddy и настройки для другого IP/домена — в
+[deploy/DEPLOY.md](deploy/DEPLOY.md).
+
+### Локальный запуск из исходников (Windows, без Docker)
+
 ```bash
 cd C:\Users\Administrator\Desktop\Projects\Memory
 
@@ -178,6 +215,7 @@ docker compose up -d --build
 
 ## Документация
 
+- [deploy/DEPLOY.md](deploy/DEPLOY.md) — развёртывание из GitHub через Docker Compose, HTTPS/Caddy, обновление
 - [docs/RUNBOOK.md](docs/RUNBOOK.md) — пошаговый сценарий демо и curl-примеры
 - [docs/AI_LAYER.md](docs/AI_LAYER.md) — AI-слой: детерминированный и реальные провайдеры, валидация
 - [docs/VOICE.md](docs/VOICE.md) — голосовой WebSocket-канал и связка «голос → договор»

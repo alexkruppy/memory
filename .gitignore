@@ -28,4 +28,9 @@ data/
 
 ### Env ###
 .env
+.env.bak*
 *.local
+
+### Local Caddy root CA export (host-specific runtime artifact) ###
+caddy-root.crt
+deploy/caddy-root.crt
