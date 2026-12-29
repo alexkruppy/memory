@@ -358,9 +358,15 @@ public class EntityResolver {
                 ? ontologyKind : existing.kind();
         Map<String, String> effectiveAttributes = ontologyAttributes;
         if (existing.kind() != EntityKind.OTHER && effectiveKind != ontologyKind) {
-            effectiveAttributes = existing.attributes().isEmpty()
-                    ? ontology.metadata(ontology.classForKind(effectiveKind).id(), null)
-                    : existing.attributes();
+            String existingClass = existing.attributes().get(Ontology.ATTR_CLASS);
+            boolean metadataMatchesKind = existingClass != null
+                    && ontology.classById(existingClass)
+                    .map(cls -> cls.kind() == effectiveKind)
+                    .orElse(false);
+            effectiveAttributes = metadataMatchesKind
+                    ? existing.attributes()
+                    : ontology.metadata(ontology.classForKind(effectiveKind).id(),
+                    existing.attributes().get(Ontology.ATTR_TERM));
         }
         return newResolution(tenantId, sourceId, rawName, rawCanonical, existing.id(), existing.name(),
                 existing.canonicalName(), effectiveKind, effectiveAttributes, existing, ontologyCorrected,
