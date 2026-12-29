@@ -115,6 +115,20 @@ class EntityResolverTest {
         assertThat(quantified.matchReason()).contains("количественной группы");
     }
 
+    @Test
+    @DisplayName("Точное имя «люди» PERSON и ROLE не создаёт дубль")
+    void exactSameNamePersonAndRoleResolvesToOneEntity() {
+        var people = resolver.resolve(TENANT, extracted("люди", "PERSON"), "src-1", "");
+        save(people);
+
+        var role = resolver.resolve(TENANT, extracted("люди", "ROLE"), "src-2", "люди косят траву");
+
+        assertThat(role.created()).isFalse();
+        assertThat(role.entityId()).isEqualTo(people.entityId());
+        assertThat(role.kind()).isEqualTo(EntityKind.PERSON);
+        assertThat(role.matchReason()).contains("точное совпадение");
+    }
+
     private void save(EntityResolver.Resolution resolution) {
         MemoryEntity entity = new MemoryEntity(resolution.entityId(), TENANT, resolution.name(),
                 resolution.canonicalName(), resolution.kind(), resolution.newAliases(),

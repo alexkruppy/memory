@@ -253,18 +253,31 @@ public class EntityResolver {
             Optional<MemoryEntity> entity = existingEntities.stream()
                     .filter(e -> e.id().equals(alias.entityId()))
                     .findFirst();
-            if (entity.isPresent() && compatible(entity.get(), kind, ontologyClassId)) {
+            if (entity.isPresent() && compatibleForExactName(entity.get(), kind, ontologyClassId)) {
                 return entity;
             }
         }
         for (MemoryEntity entity : existingEntities) {
             if ((canonicalKey.equals(entity.canonicalName()) || rawCanonical.equals(entity.canonicalName())
                     || normalizedRaw.equals(Ontology.normalize(entity.name())))
-                    && compatible(entity, kind, ontologyClassId)) {
+                    && compatibleForExactName(entity, kind, ontologyClassId)) {
                 return Optional.of(entity);
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * Точное совпадение полного имени PERSON ↔ ROLE считается достаточным основанием,
+     * чтобы не плодить дубли «люди»/«люди» из-за разметки LLM. Для нечётких совпадений
+     * и разных веток онтологии (например, организация и место) правило не применяется.
+     */
+    private boolean compatibleForExactName(MemoryEntity entity, EntityKind kind, String ontologyClassId) {
+        if (compatible(entity, kind, ontologyClassId)) {
+            return true;
+        }
+        return (entity.kind() == EntityKind.PERSON && kind == EntityKind.ROLE)
+                || (entity.kind() == EntityKind.ROLE && kind == EntityKind.PERSON);
     }
 
     private Candidate bestFuzzyCandidate(List<MemoryEntity> existingEntities, String normalizedRaw,
